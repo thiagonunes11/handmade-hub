@@ -50,9 +50,18 @@ Em **Settings → Environment Variables**, adicione `SUPABASE_DB_URL`, `SUPABASE
 
 Em **Minha conta**, compradores entram, criam uma conta e acompanham pedidos associados à sessão em qualquer dispositivo. O checkout também aceita visitantes, cujos pedidos ficam acessíveis no navegador usado na compra. Em **Minha conta → Abrir minha loja**, o titular da conta cadastra o nome público, a localização e a história opcional do ateliê. Após revisar e confirmar que vende peças feitas por ele, abre a loja e pode publicar o primeiro anúncio. A origem do ateliê define a moeda inicial de um anúncio. Os dados da loja podem ser editados no painel. Documentos e dados bancários não fazem parte do cadastro do MVP.
 
-Para usar o Firebase Authentication nas novas contas, habilite **Email/Password** no projeto Firebase e configure `FIREBASE_API_KEY` com a chave Web desse projeto na API. Na Vercel, adicione essa variável em **Production** e publique novamente. Sem essa variável, a API usa a autenticação existente do Handmade Hub. As contas já cadastradas com senha local continuam usando essa senha. Os pedidos e as permissões ficam no banco do Handmade Hub.
+Para usar o Firebase Authentication nas novas contas, habilite **E-mail/senha** e **Google** em **Authentication → Método de login**. Em **Configurações do projeto → Geral → Seus aplicativos**, registre um app Web e configure estes valores na API:
 
-[Firebase Authentication com e-mail e senha](https://firebase.google.com/docs/auth/web/password-auth) · [API REST do Firebase Authentication](https://firebase.google.com/docs/reference/rest/auth)
+| Variável | Campo em `firebaseConfig` |
+| --- | --- |
+| `FIREBASE_API_KEY` | `apiKey` |
+| `FIREBASE_AUTH_DOMAIN` | `authDomain` |
+| `FIREBASE_PROJECT_ID` | `projectId` |
+| `FIREBASE_APP_ID` | `appId` |
+
+Adicione `handmade-hub-delta.vercel.app` e `localhost` em **Authentication → Configurações → Domínios autorizados**. A opção **Continuar com Google** aparece quando a configuração Web está completa. Na Vercel, adicione as quatro variáveis em **Production** e publique novamente. Sem essa variável, a API usa a autenticação existente do Handmade Hub. As contas já cadastradas com senha local continuam usando essa senha. A entrada com Google só reutiliza contas associadas à mesma identidade do Firebase. Os pedidos e as permissões ficam no banco do Handmade Hub.
+
+[Guia de login com Google](https://firebase.google.com/docs/auth/web/google-signin) · [Firebase Authentication com e-mail e senha](https://firebase.google.com/docs/auth/web/password-auth) · [API REST do Firebase Authentication](https://firebase.google.com/docs/reference/rest/auth)
 
 ## Experimentar o app
 

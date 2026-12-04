@@ -23,6 +23,8 @@ export function serverMessage(error) {
   const messages = {
     invalid_signup: 'Use um e-mail válido e uma senha com pelo menos 8 caracteres.',
     invalid_login: 'E-mail ou senha incorretos.',
+    invalid_google_login: 'Não foi possível entrar com Google. Tente novamente.',
+    google_account_conflict: 'Este e-mail já tem uma conta. Entre com e-mail e senha.',
     email_exists: 'Já existe uma conta para esse e-mail.',
     account_login_required: 'Entre na sua conta para continuar.',
     invalid_shop: 'Confira o nome e a localização da loja.',

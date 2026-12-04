@@ -272,7 +272,7 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
   </>;
 }
 
-export default function Dialogs({ view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, onView, onLocation, onPublish, onAdd, onOrder, onOrders, onFilters, onAuthenticate, account, onSignOut, onSell, onSaveShop }) {
+export default function Dialogs({ view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, onView, onLocation, onPublish, onAdd, onOrder, onOrders, onFilters, onAuthenticate, onGoogle, account, onSignOut, onSell, onSaveShop }) {
   const dialogRef = useRef(null);
   const close = () => dialogRef.current.close();
   const isOpen = Boolean(view);
@@ -287,7 +287,7 @@ export default function Dialogs({ view, location, items, purchasable, owned, car
   let content;
 
   if (view?.type === 'login') {
-    content = <AccountLogin key={view.intent} text={text} onAuthenticate={onAuthenticate} intent={view.intent} />;
+    content = <AccountLogin key={view.intent} text={text} onAuthenticate={onAuthenticate} onGoogle={onGoogle} intent={view.intent} />;
   } else if (view?.type === 'account') {
     content = <>
       <h2 id="panel-title">{text('Minha conta')}</h2>

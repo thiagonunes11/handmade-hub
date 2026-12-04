@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { firebaseIdentity } from './firebase.js';
+import { firebaseGoogleIdentity, firebaseIdentity } from './firebase.js';
 import { countries } from '../src/catalog.js';
 
 const deriveKey = promisify(scrypt);
@@ -18,7 +18,15 @@ function sessionToken(request) {
   return token && /^[a-f0-9]{64}$/.test(token) ? token : null;
 }
 
-export function mountAccounts(app, db, firebaseKey, sellerDetails) {
+export function mountAccounts(app, db, env, sellerDetails) {
+  const firebaseKey = env.FIREBASE_API_KEY?.trim();
+  const config = {
+    apiKey: firebaseKey,
+    authDomain: env.FIREBASE_AUTH_DOMAIN?.trim(),
+    projectId: env.FIREBASE_PROJECT_ID?.trim(),
+    appId: env.FIREBASE_APP_ID?.trim(),
+  };
+  const googleConfig = Object.values(config).every(Boolean) ? config : null;
   const attempts = new Map();
   const cookieOptions = request => ({httpOnly: true, sameSite: 'strict', path: '/api', secure: request.secure});
 
@@ -69,6 +77,10 @@ export function mountAccounts(app, db, firebaseKey, sellerDetails) {
   async function createAccount(email, salt, hash, firebaseUid) {
     const account = {id: randomUUID(), email, can_sell: 0};
     return db.transaction(async tx => {
+      if (firebaseUid) {
+        await tx.lock(['firebase-account:' + firebaseUid]);
+        if (await tx.one('SELECT account_id FROM handmade.account_profiles WHERE firebase_uid = $1', [firebaseUid])) return null;
+      }
       const added = await tx.run(
         'INSERT INTO handmade.sellers (id, email, salt, hash) VALUES ($1, $2, $3, $4) ON CONFLICT (email) DO NOTHING',
         [account.id, email, salt, hash],
@@ -79,6 +91,8 @@ export function mountAccounts(app, db, firebaseKey, sellerDetails) {
       return account;
     });
   }
+
+  app.get('/account/config', (request, response) => response.json({google: googleConfig}));
 
   app.get(['/account/session', '/seller/session'], async (request, response) => response.json(await session(request.account)));
 
@@ -121,6 +135,25 @@ export function mountAccounts(app, db, firebaseKey, sellerDetails) {
   }
 
   app.post(['/account/register', '/seller/register', '/account/login', '/seller/login'], limitAuthentication, authenticate);
+
+  app.post('/account/google', limitAuthentication, async (request, response) => {
+    if (!googleConfig) return response.status(503).json({error: 'auth_unavailable'});
+    const {idToken} = request.body ?? {};
+    if (typeof idToken !== 'string' || !idToken || idToken.length > 8192) {
+      return response.status(401).json({error: 'invalid_google_login'});
+    }
+
+    const identity = await firebaseGoogleIdentity(firebaseKey, idToken)
+      .catch(() => ({error: 'auth_unavailable', status: 503}));
+    if (identity.error) return response.status(identity.status).json({error: identity.error});
+    let account = await db.one(accounts + ' WHERE p.firebase_uid = $1', [identity.id]);
+    if (!account) {
+      account = await createAccount(identity.email, '', '', identity.id);
+      if (!account) account = await db.one(accounts + ' WHERE p.firebase_uid = $1', [identity.id]);
+    }
+    if (!account) return response.status(409).json({error: 'google_account_conflict'});
+    await signIn(request, response, account);
+  });
 
   app.post(['/account/logout', '/seller/logout'], async (request, response) => {
     const token = sessionToken(request);

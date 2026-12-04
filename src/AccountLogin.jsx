@@ -1,10 +1,26 @@
-import { useState } from 'react';
-import { serverMessage } from './api.js';
+import { useEffect, useState } from 'react';
+import { requestApi, serverMessage } from './api.js';
 
-export default function AccountLogin({ text, onAuthenticate, intent }) {
+export default function AccountLogin({ text, onAuthenticate, onGoogle, intent }) {
   const [registering, setRegistering] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [googleSignIn, setGoogleSignIn] = useState(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function prepare() {
+      const {google} = await requestApi('/account/config', undefined, controller.signal);
+      if (!google) return;
+      const {prepareGoogleSignIn} = await import('./firebase.js');
+      if (!controller.signal.aborted) {
+        const signIn = prepareGoogleSignIn(google);
+        setGoogleSignIn(() => signIn);
+      }
+    }
+    prepare().catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   async function submit(event) {
     event.preventDefault();
@@ -15,6 +31,22 @@ export default function AccountLogin({ text, onAuthenticate, intent }) {
       await onAuthenticate({email: data.get('email'), password: data.get('password')}, registering, intent);
     } catch (failure) {
       setError(serverMessage(failure));
+      setSubmitting(false);
+    }
+  }
+
+  async function continueWithGoogle() {
+    setSubmitting(true);
+    setError('');
+    try {
+      const token = await googleSignIn();
+      await onGoogle(token, intent);
+    } catch (failure) {
+      if (failure.code === 'auth/popup-blocked') {
+        setError('Permita a janela do Google e tente de novo.');
+      } else if (failure.code !== 'auth/popup-closed-by-user' && failure.code !== 'auth/cancelled-popup-request') {
+        setError(failure.code ? 'Não foi possível entrar com Google. Tente novamente.' : serverMessage(failure));
+      }
       setSubmitting(false);
     }
   }
@@ -39,6 +71,9 @@ export default function AccountLogin({ text, onAuthenticate, intent }) {
           {text(registering ? 'Já tenho conta' : 'Criar conta')}
         </button>
       </form>
+      {googleSignIn && <div className="account-actions">
+        <button className="secondary" type="button" disabled={submitting} onClick={continueWithGoogle}>{text('Continuar com Google')}</button>
+      </div>}
     </>
   );
 }

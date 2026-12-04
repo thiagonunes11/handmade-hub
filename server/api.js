@@ -94,7 +94,7 @@ export async function createApi(env = process.env) {
   });
 
   app.use(express.json({limit: '2mb'}));
-  mountAccounts(app, db, env.FIREBASE_API_KEY, sellerDetails);
+  mountAccounts(app, db, env, sellerDetails);
 
   app.get('/listings', async (request, response) => {
     const rows = await db.all(listings + ' ORDER BY l.created DESC');

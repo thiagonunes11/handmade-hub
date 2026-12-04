@@ -181,6 +181,15 @@ export default function App() {
 
   async function authenticate(credentials, registering, intent) {
     const session = await requestApi(registering ? '/account/register' : '/account/login', credentials);
+    finishSignIn(session, intent);
+  }
+
+  async function authenticateGoogle(idToken, intent) {
+    const session = await requestApi('/account/google', {idToken});
+    finishSignIn(session, intent);
+  }
+
+  function finishSignIn(session, intent) {
     serverRevision.current += 1;
     setAccount(session);
     if (intent === 'seller') {
@@ -397,7 +406,7 @@ export default function App() {
         locale={locale} text={text} countryName={countryName} filters={filters} currency={currency}
         onView={setView} onLocation={changeLocation} onPublish={publish} onAdd={addToCart}
         onOrder={placeOrder} onOrders={() => showCatalog('orders')}
-        onFilters={setFilters} onAuthenticate={authenticate} account={account}
+        onFilters={setFilters} onAuthenticate={authenticate} onGoogle={authenticateGoogle} account={account}
         onSignOut={signOut} onSell={openSelling} onSaveShop={saveShop}
       />
       <div className="toast" role="status" hidden={!notice}>{notice && text(notice)}</div>

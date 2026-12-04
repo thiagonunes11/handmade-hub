@@ -1,4 +1,8 @@
 const translations = {
+  "Continuar com Google": ["Continue with Google", "Continuar con Google"],
+  "Permita a janela do Google e tente de novo.": ["Allow the Google pop-up and try again.", "Permite la ventana de Google e inténtalo de nuevo."],
+  "Não foi possível entrar com Google. Tente novamente.": ["Could not sign in with Google. Try again.", "No se pudo iniciar sesión con Google. Inténtalo de nuevo."],
+  "Este e-mail já tem uma conta. Entre com e-mail e senha.": ["This email already has an account. Sign in with email and password.", "Este correo ya tiene una cuenta. Inicia sesión con correo y contraseña."],
   "Continuar": ["Continue", "Continuar"],
   "Voltar": ["Back", "Volver"],
   "Localização": ["Location", "Ubicación"],
