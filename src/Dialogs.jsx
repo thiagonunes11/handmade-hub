@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { categories, countries, formatPrice } from './catalog.js';
+import { categories, countries, formatPrice, studioKey } from './catalog.js';
 import { ProductPhoto } from './Catalog.jsx';
 import { preparePhoto } from './storage.js';
 import AccountLogin from './AccountLogin.jsx';
@@ -302,7 +302,7 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
   </>;
 }
 
-export default function Dialogs({ view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, onView, onLocation, onPublish, onEdit, onAdd, onOrder, onOrders, onFilters, onAuthenticate, onGoogle, account, onSignOut, onSell, onSaveShop }) {
+export default function Dialogs({ showStudioLink, view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, onView, onLocation, onPublish, onEdit, onAdd, onOrder, onOrders, onFilters, onAuthenticate, onGoogle, account, onSignOut, onSell, onSaveShop }) {
   const dialogRef = useRef(null);
   const close = () => dialogRef.current.close();
   const isOpen = Boolean(view);
@@ -382,11 +382,11 @@ export default function Dialogs({ view, location, items, purchasable, owned, car
         key={item.id} item={item} commerce={purchasable.has(item.id)} ownListing={owned.has(item.id)} locale={locale} text={text}
         onAdd={(product, personalization) => { if (onAdd(product, personalization)) close(); }}
       />
-      <div className="actions">
-        <button className="secondary" type="button" onClick={() => onView({type: 'studio', id: item.id})}>
+      {showStudioLink && <div className="actions">
+        <a className="secondary studio-link" href={'?view=studio&studio=' + encodeURIComponent(studioKey(item))}>
           {text('Ver ateliê')}
-        </button>
-      </div>
+        </a>
+      </div>}
       {view.error && <p className="form-error" role="alert">{text(view.error)}</p>}
     </>;
   } else if (item && view.type === 'seller-product') {
@@ -401,22 +401,6 @@ export default function Dialogs({ view, location, items, purchasable, owned, car
           ? <ProductionTime days={fulfillmentFor(item).productionDays} text={text} />
           : remainingStock(item) + ' ' + text('em estoque')}
       </p>
-    </>;
-  } else if (item && view.type === 'studio') {
-    content = <>
-      <h2 id="panel-title">{item.maker}</h2>
-      <p className="meta">{item.shopCity ?? item.city} · {countryName(item.shopCountry ?? item.country)}</p>
-      <h3>{text('Sobre o ateliê')}</h3>
-      <p className="studio-story">{item.story}</p>
-      <h3>{text('Peças do ateliê')}</h3>
-      <div className="studio-grid">
-        {items.filter(piece => item.shopId ? piece.shopId === item.shopId : !piece.shopId && piece.maker === item.maker && piece.country === item.country).map(piece => (
-          <button key={piece.id} className="item-open" type="button" onClick={() => onView({type: 'product', id: piece.id})}>
-            <ProductPhoto item={piece} />
-            <span className="item-title">{piece.title}</span>
-          </button>
-        ))}
-      </div>
     </>;
   }
 

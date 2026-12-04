@@ -1,5 +1,6 @@
 import express from 'express';
 import { randomUUID } from 'node:crypto';
+import { mountReviews } from './reviews.js';
 import { mountAccounts } from './accounts.js';
 import { categories, countries } from '../src/catalog.js';
 import { fulfillmentFor, isPickupLocation } from '../src/commerce.js';
@@ -227,6 +228,7 @@ export async function createApi(env = process.env) {
     response.status(201).json(images.resolve({...item, ...shopInfo, availableStock}));
   });
 
+  mountReviews(app, db, demoCatalog);
   orders.mount(app);
 
   app.use((request, response) => response.status(404).json({error: 'not_found'}));
