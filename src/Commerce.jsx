@@ -1,0 +1,225 @@
+import { useEffect, useState } from 'react';
+import { countries } from './catalog.js';
+import { formatAmount, fulfillmentFor, fulfillmentLabel, remainingStock, shippingCents, unitCents } from './commerce.js';
+import { getOrder, serverMessage } from './api.js';
+
+export function ProductionTime({ days, text }) {
+  return <>{days} {text(days === 1 ? 'dia útil de produção' : 'dias úteis de produção')}</>;
+}
+
+export function FulfillmentFields({ currency, text }) {
+  const [mode, setMode] = useState('ready');
+  const [personalized, setPersonalized] = useState(false);
+  return (
+    <fieldset className="commerce-fields">
+      <legend>{text('Disponibilidade da peça')}</legend>
+      <label>
+        {text('Tipo de disponibilidade')}
+        <select name="fulfillmentMode" value={mode} onChange={event => setMode(event.target.value)}>
+          <option value="ready">{text('Pronta entrega')}</option>
+          <option value="made">{text('Sob encomenda')}</option>
+        </select>
+      </label>
+      {mode === 'ready' ? (
+        <label>{text('Quantidade em estoque')}<input name="stock" type="number" min={1} max={999} step={1} defaultValue={1} required /></label>
+      ) : (
+        <>
+          <label>{text('Prazo de produção em dias úteis')}<input name="productionDays" type="number" min={1} max={365} step={1} required /></label>
+          <label className="check">
+            <input type="checkbox" name="personalizationEnabled" checked={personalized} onChange={event => setPersonalized(event.target.checked)} />
+            {text('Oferecer personalização')}
+          </label>
+          {personalized && <label>
+            {text('Taxa por peça personalizada') + ' · ' + currency}
+            <input name="personalizationFee" type="number" min="0.01" max="999999" step="0.01" required />
+          </label>}
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+export function ProductPurchase({ item, commerce, ownListing, locale, text, onAdd }) {
+  const [personalized, setPersonalized] = useState(false);
+  const delivery = fulfillmentFor(item);
+  const hasStock = remainingStock(item) > 0;
+  function add(event) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const personalization = personalized ? String(data.get('personalization')).trim() : '';
+    if (personalized && !personalization) {
+      const field = event.currentTarget.elements.personalization;
+      field.setCustomValidity(text('Informe o texto da personalização.'));
+      field.reportValidity();
+      return;
+    }
+    onAdd(item, personalization);
+  }
+
+  if (!commerce) return <p className="meta">{text('Anúncio anterior disponível apenas para consulta.')}</p>;
+  if (ownListing) return <p className="meta">{text('Este anúncio pertence à sua conta de vendedor.')}</p>;
+
+  return (
+    <form className="form purchase-form" onSubmit={add}>
+      <p className="item-availability">{text(!hasStock ? 'Esgotado' : fulfillmentLabel(item))}
+        {delivery.mode === 'made' && <> · <ProductionTime days={delivery.productionDays} text={text} /></>}
+      </p>
+      {delivery.mode === 'made' && delivery.personalizationFeeCents > 0 && (
+        <>
+          <label className="check">
+            <input type="checkbox" checked={personalized} onChange={event => setPersonalized(event.target.checked)} />
+            {text('Personalizar')} + {formatAmount(delivery.personalizationFeeCents, countries[item.country].currency, locale)}
+          </label>
+          {personalized && <label>{text('Como você quer personalizar?')}<textarea name="personalization" maxLength={160} required rows={2} onChange={event => event.target.setCustomValidity('')} /></label>}
+        </>
+      )}
+      <button className="primary" type="submit" disabled={!hasStock}>{text('Adicionar ao carrinho')}</button>
+    </form>
+  );
+}
+
+function Totals({ subtotal, country, locale, text }) {
+  const {currency} = countries[country];
+  const shipping = shippingCents[country];
+  return (
+    <dl className="order-totals">
+      <div><dt>{text('Subtotal')}</dt><dd>{formatAmount(subtotal, currency, locale)}</dd></div>
+      <div><dt>{text('Frete simulado')}</dt><dd>{formatAmount(shipping, currency, locale)}</dd></div>
+      <div><dt>{text('Total')}</dt><dd>{formatAmount(subtotal + shipping, currency, locale)}</dd></div>
+    </dl>
+  );
+}
+
+const subtotalFor = lines => lines.reduce((total, {item, quantity, personalization}) =>
+  total + (item ? unitCents(item, personalization) * quantity : 0), 0);
+
+export function Cart({ lines, locale, text, onQuantity, onCheckout }) {
+  const country = lines.find(line => line.item)?.item.country;
+  const checkoutReady = country && lines.every(line => line.item?.country === country && line.quantity <= remainingStock(line.item));
+  return (
+    <section className="commerce-page" aria-labelledby="catalogo" id="buyer-commerce">
+      <h1 id="catalogo">{text('Carrinho')}</h1>
+      {!lines.length && <p className="seller-empty">{text('Seu carrinho está vazio.')}</p>}
+      <div className="order-list">
+        {lines.map(({id, item, quantity, personalization}) => (
+          <article className="commerce-card" key={id}>
+            <h2>{item?.title ?? text('Peça indisponível')}</h2>
+            {item && (
+              <>
+                <p className="meta">{item.maker} · {text(fulfillmentLabel(item))}
+                  {fulfillmentFor(item).mode === 'made' && <> · <ProductionTime days={fulfillmentFor(item).productionDays} text={text} /></>}
+                </p>
+                {personalization && <p className="meta">{text('Personalização')} · {personalization}</p>}
+                <p className="price">{formatAmount(unitCents(item, personalization) * quantity, countries[item.country].currency, locale)}</p>
+              </>
+            )}
+            <div className="cart-controls">
+              {item && (
+                <div role="group" className="quantity" aria-label={text('Quantidade')}>
+                  <button type="button" className="secondary" aria-label={text('Diminuir quantidade')} disabled={quantity <= 1} onClick={() => onQuantity(id, quantity - 1)}>−</button>
+                  <span>{quantity}</span>
+                  <button type="button" className="secondary" aria-label={text('Aumentar quantidade')} disabled={quantity >= Math.min(99, remainingStock(item))} onClick={() => onQuantity(id, quantity + 1)}>+</button>
+                </div>
+              )}
+              <button type="button" className="plain" onClick={() => onQuantity(id, 0)}>{text('Remover')}</button>
+            </div>
+          </article>
+        ))}
+      </div>
+      {country && <Totals subtotal={subtotalFor(lines)} country={country} locale={locale} text={text} />}
+      {!!lines.length && !checkoutReady && <p className="form-error">{text('Revise a disponibilidade antes de continuar.')}</p>}
+      {!!lines.length && <button type="button" className="primary" disabled={!checkoutReady} onClick={onCheckout}>{text('Ir para checkout')}</button>}
+    </section>
+  );
+}
+
+function newCheckout() {
+  return {
+    id: crypto.randomUUID(),
+    token: Array.from(crypto.getRandomValues(new Uint8Array(32)), value => value.toString(16).padStart(2, '0')).join(''),
+  };
+}
+
+export function Checkout({ lines, locale, text, countryName, onOrder }) {
+  const [reference] = useState(newCheckout);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const country = lines[0]?.item?.country;
+  if (!country) return <h2 id="panel-title">{text('Seu carrinho está vazio.')}</h2>;
+
+  async function submit(event) {
+    event.preventDefault();
+    const address = Object.fromEntries(new FormData(event.currentTarget));
+    setSubmitting(true);
+    setError('');
+    try {
+      await onOrder({
+        ...reference, country, address,
+        items: lines.map(({id, quantity, personalization}) => ({id, quantity, personalization})),
+      });
+    } catch (failure) {
+      setError(serverMessage(failure));
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <>
+      <h2 id="panel-title">{text('Finalizar pedido')}</h2>
+      <form className="form" onSubmit={submit}>
+        <fieldset className="commerce-fields">
+          <legend>{text('Endereço de entrega')} · {countryName(country)}</legend>
+          <label>{text('Nome do destinatário')}<input name="name" autoComplete="shipping name" maxLength={90} required /></label>
+          <label>{text('Rua, número e complemento')}<input name="street" autoComplete="shipping street-address" maxLength={180} required /></label>
+          <label>{text('Cidade de entrega')}<input name="city" autoComplete="shipping address-level2" maxLength={90} required /></label>
+          <label>{text('Código postal')}<input name="postalCode" autoComplete="shipping postal-code" maxLength={20} required /></label>
+        </fieldset>
+        <Totals subtotal={subtotalFor(lines)} country={country} locale={locale} text={text} />
+        <p className="meta">{text('Pagamento simulado. Nenhum valor será cobrado.')}</p>
+        {error && <p className="form-error" role="alert">{text(error)}</p>}
+        <button className="primary" disabled={submitting} type="submit">{text('Confirmar pedido')}</button>
+      </form>
+    </>
+  );
+}
+
+export function BuyerOrders({ references, locale, text }) {
+  const [orders, setOrders] = useState(null);
+  useEffect(() => {
+    if (!references.length) return;
+    const controller = new AbortController();
+    Promise.allSettled(references.map(reference => getOrder(reference, controller.signal))).then(results => {
+      if (!controller.signal.aborted) setOrders(results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []));
+    });
+    return () => controller.abort();
+  }, [references]);
+
+  return (
+    <section className="commerce-page" aria-labelledby="catalogo">
+      <h1 id="catalogo">{text('Meus pedidos')}</h1>
+      {!references.length && <p className="seller-empty">{text('Você ainda não fez nenhum pedido.')}</p>}
+      {!!references.length && orders === null && <p role="status">{text('Carregando pedidos…')}</p>}
+      {orders && orders.length < references.length && <p className="meta">{text('Alguns pedidos não puderam ser carregados.')}</p>}
+      <div className="order-list">
+        {orders?.map(order => (
+          <article key={order.id} className="commerce-card">
+            <h2>{text('Pedido')} #{order.id.slice(0, 8).toUpperCase()}</h2>
+            <p className="meta">{new Intl.DateTimeFormat(locale, {dateStyle: 'medium'}).format(order.created)}</p>
+            <ul className="order-items">
+              {order.items.map(line => (
+                <li key={line.itemId}>
+                  <strong>{line.quantity} × {line.title}</strong>
+                  <span className="meta">{text(line.shipped ? 'Enviado' : 'Em preparação')}
+                    {!line.shipped && line.mode === 'made' && <> · <ProductionTime days={line.productionDays} text={text} /></>}
+                  </span>
+                  {line.personalization && <span className="meta">{text('Personalização')} · {line.personalization}</span>}
+                </li>
+              ))}
+            </ul>
+            <p className="price">{text('Total')} · {formatAmount(order.totalCents, order.currency, locale)}</p>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}

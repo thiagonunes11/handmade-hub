@@ -1,0 +1,373 @@
+import { useEffect, useRef, useState } from 'react';
+import Catalog from './Catalog.jsx';
+import Dialogs from './Dialogs.jsx';
+import SellerDashboard from './SellerDashboard.jsx';
+import { requestApi, serverMessage } from './api.js';
+import { BuyerOrders, Cart } from './Commerce.jsx';
+import { remainingStock } from './commerce.js';
+import { countries, displayCurrencies, displayPrice, itemCopy, locales, seed } from './catalog.js';
+import { translate } from './i18n.js';
+import { detectDeviceLanguage, loadDemo, saveDemo } from './storage.js';
+
+const buyerTabs = [
+  {id: 'explore', label: 'Explorar', icon: '⌕'},
+  {id: 'saved', label: 'Salvos', icon: '♡'},
+  {id: 'orders', label: 'Pedidos', icon: '☷'},
+  {id: 'cart', label: 'Carrinho', icon: '▱'},
+];
+
+const defaultFilters = {min: '', max: '', order: 'default'};
+const normalize = value => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+
+function MobilePreview({ text }) {
+  return (
+    <main className="phone-preview">
+      <div className="phone-content">
+        <div className="phone-heading">
+          <h1>{text('Prévia mobile')}</h1>
+          <a href="./">{text('Voltar ao app')}</a>
+        </div>
+        <iframe title="Handmade Hub" src="./" />
+      </div>
+    </main>
+  );
+}
+
+export default function App() {
+  const [demo, setDemo] = useState(loadDemo);
+  const demoRef = useRef(demo);
+  const [deviceLanguage] = useState(detectDeviceLanguage);
+  const [account, setAccount] = useState({seller: null, items: [], orders: []});
+  const [published, setPublished] = useState(null);
+  const serverRevision = useRef(0);
+  const [location, setLocation] = useState({country: 'BR', city: ''});
+  const [category, setCategory] = useState('Todas');
+  const [query, setQuery] = useState('');
+  const [buyerView, setBuyerView] = useState('explore');
+  const [filters, setFilters] = useState(defaultFilters);
+  const [view, setView] = useState(null);
+  const [notice, setNotice] = useState('');
+  const locale = demo.language ?? deviceLanguage;
+  const text = message => translate(locale, message);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    document.title = translate(locale, 'Handmade Hub · Artesanato local');
+  }, [locale]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function refresh() {
+      const revision = ++serverRevision.current;
+      try {
+        const [sellerAccount, listings] = await Promise.all([
+          requestApi('/seller/session', undefined, controller.signal),
+          requestApi('/listings', undefined, controller.signal),
+        ]);
+        if (!controller.signal.aborted && revision === serverRevision.current) {
+          setAccount(sellerAccount);
+          setPublished(listings);
+        }
+      } catch {
+        // The sample catalog stays available while the local API is offline.
+      }
+    }
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
+
+  function updateDemo(changes) {
+    const next = {...demoRef.current, ...changes};
+    demoRef.current = next;
+    setDemo(next);
+    return saveDemo(next);
+  }
+
+  if (new URLSearchParams(window.location.search).get('view') === 'mobile') {
+    return <MobilePreview text={text} />;
+  }
+
+  const isSeller = demo.role === 'seller' && Boolean(account.seller);
+  const exploring = buyerView === 'explore';
+  const {country, city} = location;
+  const localCurrency = countries[country].currency;
+  const currency = exploring && demo.currency === 'local' ? localCurrency : demo.currency;
+  const countryName = code => countries[code].names[locales.indexOf(locale)];
+  const marketItems = published ?? seed;
+  const purchasable = new Set(marketItems.map(item => item.id));
+  const owned = new Set(account.items.map(item => item.id));
+  const items = [...marketItems, ...demo.items.map(item => ({...item, legacy: true}))].map(item => itemCopy(item, locale));
+  const cartLines = demo.cart.map(line => ({...line, item: items.find(item => item.id === line.id && !item.legacy)}));
+  const cartCount = demo.cart.reduce((total, line) => total + line.quantity, 0);
+  const needle = normalize(query.trim());
+  const visibleItems = items.filter(item => {
+    if (buyerView === 'saved') return demo.favorites.includes(item.id);
+    if (!exploring) return false;
+    return item.country === country &&
+      (!city || item.city === city) &&
+      (category === 'Todas' || item.category === category) &&
+      (filters.min === '' || displayPrice(item, currency) >= Number(filters.min)) &&
+      (filters.max === '' || displayPrice(item, currency) <= Number(filters.max)) &&
+      normalize([item.title, item.maker, text(item.category), item.city].join(' ')).includes(needle);
+  });
+  if (exploring && filters.order !== 'default') {
+    visibleItems.sort((first, second) => filters.order === 'low'
+      ? first.price - second.price
+      : second.price - first.price);
+  }
+  const filterCount = Number(filters.min !== '' || filters.max !== '') + Number(filters.order !== 'default');
+  const locationLabel = city ? city + ', ' + country : countryName(country);
+  const marketExample = seed.find(item => item.country === country && item.city === city)
+    ?? seed.find(item => item.country === country);
+  const [heroImageX, heroImageY] = marketExample.position.split(' ');
+  const heroImageClass = country !== 'BR' ? 'hero-photo market-photo' : city ? 'hero-photo city-photo' : 'hero-photo';
+  const heroLocation = (country === 'BR' && city ? city + ' · ' + countryName(country) : countryName(country)).toLocaleUpperCase(locale);
+
+  const sellerItems = account.items.map(item => itemCopy(item, locale));
+  const sellerLocation = {country: sellerItems[0]?.country ?? 'BR', city: sellerItems[0]?.city ?? ''};
+  const converted = currency !== 'local' && visibleItems.some(item => countries[item.country].currency !== currency);
+
+  function toggleFavorite(id) {
+    const favorites = demo.favorites.includes(id)
+      ? demo.favorites.filter(favorite => favorite !== id)
+      : [...demo.favorites, id];
+    updateDemo({favorites});
+  }
+
+  function showCatalog(next) {
+    setBuyerView(next);
+    requestAnimationFrame(() => document.getElementById('catalogo')?.scrollIntoView());
+  }
+
+  function changeRole(role) {
+    if (role === 'seller' && !account.seller) {
+      setView({type: 'seller-login'});
+      return;
+    }
+    if (demo.role === role) return;
+    updateDemo({role});
+    setBuyerView('explore');
+    setNotice('');
+    window.scrollTo(0, 0);
+  }
+
+  function changeCurrency(next) {
+    updateDemo({currency: next});
+    setFilters({...filters, min: '', max: ''});
+  }
+
+  function changeLocation(next) {
+    if (next.country !== country) setFilters(defaultFilters);
+    setLocation(next);
+  }
+
+  async function authenticate(credentials, registering) {
+    const sellerAccount = await requestApi(registering ? '/seller/register' : '/seller/login', credentials);
+    serverRevision.current += 1;
+    setAccount(sellerAccount);
+    updateDemo({role: 'seller'});
+    setBuyerView('explore');
+    window.scrollTo(0, 0);
+  }
+
+  async function signOut() {
+    try {
+      const sellerAccount = await requestApi('/seller/logout', {});
+      serverRevision.current += 1;
+      setAccount(sellerAccount);
+      changeRole('buyer');
+    } catch (error) {
+      setNotice(serverMessage(error));
+    }
+  }
+
+  function addToCart(item, personalization) {
+    const existingCountry = cartLines.find(line => line.item)?.item.country;
+    if (existingCountry && existingCountry !== item.country) {
+      setView({type: 'product', id: item.id, error: 'Finalize ou esvazie o carrinho antes de comprar em outro país.'});
+      return false;
+    }
+    const existing = demo.cart.find(line => line.id === item.id);
+    const next = {
+      id: item.id, personalization,
+      quantity: Math.min(99, remainingStock(item), (existing?.quantity ?? 0) + 1),
+    };
+    if (next.quantity < 1) return false;
+    updateDemo({cart: existing ? demo.cart.map(line => line.id === item.id ? next : line) : [...demo.cart, next]});
+    setNotice('Peça no carrinho.');
+    return true;
+  }
+
+  function changeQuantity(id, quantity) {
+    updateDemo({cart: quantity
+      ? demo.cart.map(line => line.id === id ? {...line, quantity} : line)
+      : demo.cart.filter(line => line.id !== id)});
+  }
+
+  function refreshStock() {
+    const revision = ++serverRevision.current;
+    requestApi('/listings').then(listings => {
+      if (revision === serverRevision.current) setPublished(listings);
+    }).catch(() => {});
+  }
+
+  async function placeOrder(draft) {
+    let order;
+    try {
+      order = await requestApi('/orders', draft);
+    } catch (error) {
+      if (error.message === 'stock_unavailable') refreshStock();
+      throw error;
+    }
+    const submitted = new Set(draft.items.map(line => line.id));
+    updateDemo({
+      cart: demoRef.current.cart.filter(line => !submitted.has(line.id)),
+      orders: [{id: order.id, token: draft.token}, ...demoRef.current.orders.filter(previous => previous.id !== order.id)],
+    });
+    setView({type: 'order-placed', orderId: order.id});
+    refreshStock();
+  }
+
+  async function shipOrder(id) {
+    try {
+      const {orders} = await requestApi('/seller/order-items/' + id + '/ship', {});
+      serverRevision.current += 1;
+      setAccount(current => ({...current, orders}));
+    } catch (error) {
+      setNotice(serverMessage(error));
+    }
+  }
+
+  async function publish(draft) {
+    const item = await requestApi('/listings', draft);
+    serverRevision.current += 1;
+    setPublished(current => [item, ...(current ?? seed).filter(previous => previous.id !== item.id)]);
+    setAccount(current => ({...current, items: [item, ...current.items.filter(previous => previous.id !== item.id)]}));
+    setNotice('Peça publicada no catálogo de demonstração.');
+  }
+
+  return (
+    <>
+      <header className={isSeller ? 'top top--seller' : 'top'}>
+        <div className="shell top-inner">
+          <div className="top-identity">
+            <a className="brand" href="./"><span className="brand-mark" aria-hidden="true">✳</span> handmade<span>hub</span></a>
+            <nav className="top-tools" aria-label={text('Menu principal')}>
+              {!isSeller && buyerTabs.map(tab => (
+                <button key={tab.id} type="button" className="plain buyer-tab" aria-pressed={buyerView === tab.id} onClick={() => showCatalog(tab.id)}>
+                  {text(tab.label)}{tab.id === 'cart' && cartCount > 0 && <span className="cart-count">{cartCount}</span>}
+                </button>
+              ))}
+              <select
+                id="language" className="language-select"
+                aria-label={text('Idioma')}
+                value={locale}
+                onChange={event => updateDemo({language: event.target.value})}
+              >
+                <option value="pt-BR" lang="pt-BR">PT</option>
+                <option value="en" lang="en">EN</option>
+                <option value="es" lang="es">ES</option>
+              </select>
+              {!isSeller && (
+                <button type="button" className="primary sell-launch" onClick={() => changeRole('seller')}>
+                  <span aria-hidden="true">+</span>{text('Vender')}
+                </button>
+              )}
+            </nav>
+          </div>
+          {!isSeller && <div className={exploring ? 'top-actions' : 'top-actions top-actions--collection'}>
+            {exploring && <button type="button" className="location" onClick={() => setView({type: 'location'})}>
+              <span className="location-icon" aria-hidden="true">⌖</span>
+              <span className="location-label">{locationLabel}</span>
+              <span className="location-arrow" aria-hidden="true"></span>
+            </button>}
+            <select
+              className="currency-select"
+              aria-label={text('Moeda de exibição')}
+              value={demo.currency}
+              onChange={event => changeCurrency(event.target.value)}
+            >
+              {displayCurrencies.map(code => (
+                <option key={code} value={code}>{code === 'local' ? text('Moeda local') : code}</option>
+              ))}
+            </select>
+          </div>}
+        </div>
+      </header>
+
+      <main className={isSeller ? 'shell seller-main' : exploring ? 'shell' : 'shell collection-main'}>
+        {isSeller && (
+          <SellerDashboard
+            items={sellerItems} orders={account.orders} seller={account.seller} locale={locale} text={text}
+            onList={() => setView({type: 'sell'})} onItem={id => setView({type: 'seller-product', id})}
+            onShop={() => changeRole('buyer')} onSignOut={signOut} onShip={shipOrder}
+          />
+        )}
+        {!isSeller && exploring && <section className="hero" aria-labelledby="hero-title">
+          <div className="hero-copy">
+            <p className="hero-place">{heroLocation}</p>
+            <h1 id="hero-title">{text('Feito à mão.')}<br />{text('Feito por perto.')}</h1>
+            <p>{text('Encontre peças autorais e conheça quem faz cada uma delas.')}</p>
+            <a href="#catalogo" className="hero-link">{text('Explorar peças')} <span aria-hidden="true">↓</span></a>
+          </div>
+          <div
+            className={heroImageClass}
+            style={{
+              '--position': marketExample.position,
+              '--photo-color': marketExample.color,
+              '--mobile-market-position': 'calc(' + heroImageX + ' * 0.86 + 7%) ' + heroImageY,
+              '--mobile-city-position': 'calc(' + heroImageX + ' * 0.76 + 12%) ' + heroImageY,
+            }}
+            aria-hidden="true"
+          />
+        </section>}
+
+        {!isSeller && buyerView === 'cart' && (
+          <Cart lines={cartLines} locale={locale} text={text} onQuantity={changeQuantity} onCheckout={() => setView({type: 'checkout'})} />
+        )}
+        {!isSeller && buyerView === 'orders' && <BuyerOrders references={demo.orders} locale={locale} text={text} />}
+        {!isSeller && (exploring || buyerView === 'saved') && <Catalog
+          items={visibleItems} locale={locale} text={text} currency={currency} converted={converted}
+          query={query} category={category} buyerView={buyerView} favorites={demo.favorites}
+          onSearch={setQuery} onCategory={setCategory}
+          onItem={id => setView({type: 'product', id})} onFavorite={toggleFavorite}
+          filterCount={filterCount} onFilters={() => setView({type: 'filters'})}
+        />}
+
+        <footer><span className="brand-mark" aria-hidden="true">✳</span> Handmade Hub <span>{text('Protótipo com catálogo e pedidos de demonstração')}</span></footer>
+      </main>
+
+      {!isSeller && <nav className="mobile-nav" aria-label={text('Navegação do marketplace')}>
+        {buyerTabs.map(tab => (
+          <button key={tab.id} type="button" aria-pressed={buyerView === tab.id} onClick={() => showCatalog(tab.id)}>
+            <span className="mobile-nav-icon" aria-hidden="true">{tab.icon}</span>
+            <span>{text(tab.label)}{tab.id === 'cart' && cartCount > 0 && <span className="cart-count">{cartCount}</span>}</span>
+          </button>
+        ))}
+        <button type="button" className="mobile-sell" onClick={() => changeRole('seller')}>
+          <span className="mobile-nav-icon" aria-hidden="true">+</span>{text('Vender')}
+        </button>
+      </nav>}
+
+      <Dialogs
+        view={view} location={isSeller ? sellerLocation : location} items={isSeller ? sellerItems : items}
+        purchasable={purchasable} owned={owned} cartLines={cartLines}
+        locale={locale} text={text} countryName={countryName} filters={filters} currency={currency}
+        onView={setView} onLocation={changeLocation} onPublish={publish} onAdd={addToCart}
+        onOrder={placeOrder} onOrders={() => showCatalog('orders')}
+        onFilters={setFilters} onAuthenticate={authenticate}
+      />
+      <div className="toast" role="status" hidden={!notice}>{notice && text(notice)}</div>
+    </>
+  );
+}

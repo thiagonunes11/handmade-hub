@@ -1,0 +1,39 @@
+export async function requestApi(path, body, signal) {
+  const response = await fetch('/api' + path, body === undefined ? {signal} : {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body),
+    signal,
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+export async function getOrder(reference, signal) {
+  const response = await fetch('/api/orders/' + reference.id, {
+    headers: {Authorization: 'Bearer ' + reference.token},
+    signal,
+  });
+  if (!response.ok) throw new Error('order_unavailable');
+  return response.json();
+}
+
+export function serverMessage(error) {
+  const messages = {
+    invalid_signup: 'Use um e-mail válido e uma senha com pelo menos 8 caracteres.',
+    invalid_login: 'E-mail ou senha incorretos.',
+    email_exists: 'Já existe uma conta de vendedor para esse e-mail.',
+    try_later: 'Muitas tentativas. Aguarde um minuto e tente novamente.',
+    seller_login_required: 'Sua sessão expirou. Entre como vendedor novamente.',
+    invalid_listing: 'Confira os dados do anúncio e tente novamente.',
+    image_too_large: 'A foto é muito grande. Escolha uma menor.',
+    own_listing: 'Este anúncio pertence à sua conta de vendedor.',
+    invalid_checkout: 'Confira os itens e o endereço de entrega.',
+    checkout_unavailable: 'Alguns itens já não estão disponíveis para compra.',
+    stock_unavailable: 'O estoque mudou. Revise as quantidades do carrinho.',
+    personalization_unavailable: 'A personalização não está disponível para uma das peças.',
+    order_unavailable: 'Não foi possível encontrar este pedido.',
+  };
+  return messages[error.message] ?? 'Não foi possível conectar ao servidor. Tente novamente.';
+}
