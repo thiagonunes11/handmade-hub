@@ -1,4 +1,5 @@
 const translations = {
+  "Não foi possível salvar a foto. Tente novamente.": ["Could not save the photo. Try again.", "No se pudo guardar la foto. Inténtalo de nuevo."],
   "Pedidos": ["Orders", "Pedidos"],
   "Meus pedidos": ["My orders", "Mis pedidos"],
   "Carrinho": ["Cart", "Carrito"],

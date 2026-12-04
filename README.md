@@ -1,10 +1,10 @@
 # Handmade Hub
 
-Protótipo mobile-first de marketplace de artesanato com React, Vite, Express e SQLite. O catálogo de exemplo abre no Brasil, com peças inspiradas em João Pessoa e no Rio de Janeiro. Também inclui Portugal, México, Estados Unidos e Canadá. Os nomes dos ateliês são fictícios e as imagens foram geradas para a demonstração.
+Protótipo mobile-first de marketplace de artesanato com React e Vite no frontend e Express na API. O MVP usa Supabase em nuvem e o desenvolvimento local pode usar SQLite. O catálogo de exemplo abre no Brasil, com peças inspiradas em João Pessoa e no Rio de Janeiro. Também inclui Portugal, México, Estados Unidos e Canadá. Os nomes dos ateliês são fictícios e as imagens foram geradas para a demonstração.
 
 ## Rodar localmente
 
-Requer **Node.js 24 ou superior** e npm. Na raiz do repositório:
+Requer **Node.js 24** e npm. Na raiz do repositório:
 
 ```sh
 npm ci
@@ -19,6 +19,32 @@ npm run preview
 ```
 
 `npm run build` gera o frontend em `dist/`. `npm run preview` serve o build com a API local. Para disponibilizar login e checkout em um ambiente hospedado, o frontend precisa de uma API e de um banco persistente.
+
+## Configurar o Supabase para o MVP
+
+1. Crie um projeto no plano Free no Supabase.
+2. Copie `.env.example` para `.env.local` e preencha os valores abaixo. Use apenas variáveis de servidor, sem o prefixo `VITE_`.
+3. Reinicie o Vite com `npm run dev` ou `npm run preview`.
+
+| Variável | Valor |
+| --- | --- |
+| `HANDMADE_BACKEND` | `supabase` para o MVP, `sqlite` para desenvolvimento local |
+| `SUPABASE_DB_URL` | URL Postgres do menu **Connect**. Use **Session pooler** em redes IPv4 e informe a senha do banco |
+| `SUPABASE_URL` | URL do projeto no Supabase |
+| `SUPABASE_SECRET_KEY` | Chave de servidor `sb_secret_…` ou chave legada `service_role` |
+| `SUPABASE_STORAGE_BUCKET` | Nome do bucket público de fotos. O padrão é `listing-photos` |
+
+A conexão do Postgres usa `sslmode=verify-full` por padrão. Para os endereços oficiais do Supabase, a API usa o certificado público incluído em `server/certs/`. O parâmetro `sslrootcert` permite indicar outro certificado, se necessário. A API cria o schema privado `handmade` e o bucket público de fotos, se ainda não existirem. O bucket publica somente as fotos do catálogo. A API autentica o vendedor antes de aceitar um upload, guarda a chave do objeto no Postgres e devolve a URL da foto para o catálogo. Acesse o painel do Supabase para administrar e acompanhar as cotas do projeto.
+
+[Conexão Postgres do Supabase](https://supabase.com/docs/guides/database/connecting-to-postgres) · [Chaves de API](https://supabase.com/docs/guides/api/api-keys)
+
+## Publicar na Vercel
+
+O `vercel.json` publica o build Vite e encaminha `/api/*` para a função Express em `api/marketplace.js`. A função usa o Supabase para persistência.
+
+Em **Settings → Environment Variables**, adicione `SUPABASE_DB_URL`, `SUPABASE_URL` e `SUPABASE_SECRET_KEY` ao ambiente **Production**. Para a URL Postgres, use o endereço do **Session pooler** e remova o parâmetro `sslrootcert` se ele aponta para um arquivo local. Publique de novo após salvar as variáveis.
+
+[Variáveis de ambiente da Vercel](https://vercel.com/docs/environment-variables)
 
 ## Experimentar o app
 
@@ -39,9 +65,10 @@ O frete, o pagamento e as taxas de câmbio são simulados. Use credenciais e end
 | `src/SellerLogin.jsx` e `src/SellerDashboard.jsx` | Login, anúncios e pedidos do vendedor |
 | `src/catalog.js`, `src/i18n.js` e `src/styles.css` | Catálogo de exemplo, traduções e layout |
 | `server/api.js` e `server/orders.js` | Autenticação, anúncios, pedidos e estoque |
+| `server/database.js` e `server/images.js` | Postgres, SQLite e armazenamento das fotos |
 | `public/` | Imagens do catálogo fictício |
 | `AGENTS.md` | Orientações de manutenção e verificação |
 
 ## Dados locais
 
-O servidor cria `server/data/handmade.sqlite` no primeiro uso. O banco guarda contas, anúncios e pedidos e fica fora do Git. Defina `HANDMADE_DB_PATH` para usar um banco separado, por exemplo em um teste. Preferências, favoritos, carrinho e acesso aos pedidos de visitante são salvos no navegador.
+No modo SQLite, o servidor cria `server/data/handmade.sqlite` no primeiro uso. Defina `HANDMADE_DB_PATH` para usar um banco local separado, por exemplo em um teste. O SQLite e o Supabase são ambientes independentes. A troca de backend abre o catálogo e as contas gravadas no ambiente escolhido. Preferências, favoritos, carrinho e acesso aos pedidos de visitante são salvos no navegador. Bancos locais e arquivos com credenciais ficam fora do Git.
