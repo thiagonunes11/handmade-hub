@@ -27,6 +27,7 @@ export function serverMessage(error) {
     google_account_conflict: 'Este e-mail já tem uma conta. Entre com e-mail e senha.',
     email_exists: 'Já existe uma conta para esse e-mail.',
     account_login_required: 'Entre na sua conta para continuar.',
+    invalid_review: 'Confira a nota, o nome e o comentário.',
     invalid_shop: 'Confira o nome e a localização da loja.',
     shop_name_taken: 'Esse nome de loja já está em uso. Escolha outro.',
     seller_terms_required: 'Confirme que você vende peças feitas por você.',

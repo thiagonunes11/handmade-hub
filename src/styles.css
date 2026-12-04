@@ -240,8 +240,25 @@ dialog p { line-height: 1.45; overflow-wrap: anywhere; }
 .listing-details { padding-block: 6px; }
 .listing-details summary { cursor: pointer; color: var(--blue); padding-block: 7px; font-weight: 700; }
 .listing-details label { margin-top: 8px; }
-.studio-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
-.studio-grid .photo { margin: 0; }
+.studio-profile { max-width: 65ch; margin-bottom: 2rem; overflow-wrap: anywhere; }
+.studio-profile h1 { font-size: clamp(2.25rem, 5vw, 4rem); }
+.studio-heading { display: flex; align-items: center; gap: .75rem; }
+.studio-heading h1 { min-width: 0; }
+.studio-rating { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.studio-rating span, .studio-reviews li > span { color: #82520c; }
+.studio-reviews { list-style: none; padding: 0; }
+.studio-reviews li { padding: .75rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.studio-reviews li > span { white-space: nowrap; }
+.studio-reviews p { margin: .25rem 0 0; white-space: pre-line; }
+.review-form fieldset { margin: 0; min-width: 0; border: 0; padding: 0; }
+.review-form output { display: block; }
+.rating-picker { display: inline-flex; position: relative; height: 44px; max-width: 100%; width: 220px; }
+.rating-fill { position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-around;
+  color: transparent; background: linear-gradient(to right, #82520c var(--fill), #b7b5af var(--fill));
+  background-clip: text; font-size: 2rem; line-height: 44px; }
+.rating-picker input[type=radio] { appearance: none; background: transparent; padding: 0; border: 0;
+  margin: 0; border-radius: 0; width: 10%; min-width: 0; height: 100%; position: relative; cursor: pointer; }
+.studio-link { display: inline-block; text-decoration: none; }
 .studio-story { white-space: pre-line; }
 .mobile-nav { display: none; }
 .toast { position: fixed; z-index: 5; left: 50%; bottom: 20px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); text-align: center; color: white; background: var(--ink); border-radius: 8px; padding: 10px 16px; }

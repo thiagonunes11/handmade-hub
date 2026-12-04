@@ -44,7 +44,6 @@ export function FulfillmentFields({ item, currency, text }) {
 export function ProductPurchase({ item, commerce, ownListing, locale, text, onAdd }) {
   const [personalized, setPersonalized] = useState(false);
   const delivery = fulfillmentFor(item);
-  const hasStock = remainingStock(item) > 0;
   function add(event) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -61,9 +60,11 @@ export function ProductPurchase({ item, commerce, ownListing, locale, text, onAd
   if (!commerce) return <p className="meta">{text('Anúncio anterior disponível apenas para consulta.')}</p>;
   if (ownListing) return <p className="meta">{text('Este anúncio pertence à sua conta de vendedor.')}</p>;
 
+  if (remainingStock(item) === 0) return <p className="item-availability">{text('Esgotado')}</p>;
+
   return (
     <form className="form purchase-form" onSubmit={add}>
-      <p className="item-availability">{text(!hasStock ? 'Esgotado' : fulfillmentLabel(item))}
+      <p className="item-availability">{text(fulfillmentLabel(item))}
         {delivery.mode === 'made' && <> · <ProductionTime days={delivery.productionDays} text={text} /></>}
       </p>
       {delivery.mode === 'made' && delivery.personalizationFeeCents > 0 && (
@@ -75,7 +76,7 @@ export function ProductPurchase({ item, commerce, ownListing, locale, text, onAd
           {personalized && <label>{text('Como você quer personalizar?')}<textarea name="personalization" maxLength={160} required rows={2} onChange={event => event.target.setCustomValidity('')} /></label>}
         </>
       )}
-      <button className="primary" type="submit" disabled={!hasStock}>{text('Adicionar ao carrinho')}</button>
+      <button className="primary" type="submit">{text('Adicionar ao carrinho')}</button>
     </form>
   );
 }
