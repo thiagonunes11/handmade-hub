@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { requestApi, serverMessage } from './api.js';
 
-export default function AccountLogin({ text, onAuthenticate, onGoogle, intent }) {
+export default function AccountLogin({ text, onAuthenticate, onGoogle, intent, page = false }) {
   const [registering, setRegistering] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -51,9 +51,10 @@ export default function AccountLogin({ text, onAuthenticate, onGoogle, intent })
     }
   }
 
+  const Heading = page ? 'h1' : 'h2';
   return (
     <>
-      <h2 id="panel-title">{text(registering ? 'Criar conta' : 'Entrar na minha conta')}</h2>
+      <Heading id={page ? 'account-title' : 'panel-title'} tabIndex={page ? -1 : undefined}>{text(registering ? 'Criar conta' : 'Entrar na minha conta')}</Heading>
       {intent === 'seller' && <p>{text('Entre na sua conta para começar a vender.')}</p>}
       {intent === 'checkout' && <p>{text('Entre para acompanhar este pedido em qualquer dispositivo.')}</p>}
       <form className="form" onSubmit={submit}>
@@ -71,8 +72,11 @@ export default function AccountLogin({ text, onAuthenticate, onGoogle, intent })
           {text(registering ? 'Já tenho conta' : 'Criar conta')}
         </button>
       </form>
-      {googleSignIn && <div className="account-actions">
-        <button className="secondary" type="button" disabled={submitting} onClick={continueWithGoogle}>{text('Continuar com Google')}</button>
+      {googleSignIn && <div className="google-login">
+        <button className="google-sign-in" type="button" disabled={submitting} onClick={continueWithGoogle}>
+          <img src="/google-g.png" alt="" width="20" height="20" />
+          <span>{text('Continuar com Google')}</span>
+        </button>
       </div>}
     </>
   );

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import AccountPage from './AccountPage.jsx';
 import Catalog from './Catalog.jsx';
 import Dialogs from './Dialogs.jsx';
 import SellerDashboard from './SellerDashboard.jsx';
@@ -14,6 +15,13 @@ const buyerTabs = [
   {id: 'saved', label: 'Salvos', icon: '♡'},
   {id: 'cart', label: 'Carrinho', icon: '▱'},
 ];
+
+const buyerPages = new Set(['saved', 'cart', 'orders', 'account']);
+
+function buyerPageFromUrl() {
+  const page = new URLSearchParams(window.location.search).get('view');
+  return buyerPages.has(page) ? page : 'explore';
+}
 
 const emptyAccount = {user: null, seller: null, items: [], orders: []};
 
@@ -43,12 +51,13 @@ export default function App() {
   const demoRef = useRef(demo);
   const [deviceLanguage] = useState(detectDeviceLanguage);
   const [account, setAccount] = useState(emptyAccount);
+  const [accountReady, setAccountReady] = useState(false);
   const [published, setPublished] = useState(null);
   const serverRevision = useRef(0);
   const [location, setLocation] = useState({country: 'BR', city: ''});
   const [category, setCategory] = useState('Todas');
   const [query, setQuery] = useState('');
-  const [buyerView, setBuyerView] = useState('explore');
+  const [buyerView, setBuyerView] = useState(buyerPageFromUrl);
   const [filters, setFilters] = useState(defaultFilters);
   const [view, setView] = useState(null);
   const [notice, setNotice] = useState('');
@@ -67,6 +76,15 @@ export default function App() {
   }, [notice]);
 
   useEffect(() => {
+    function restorePage() {
+      setView(null);
+      setBuyerView(buyerPageFromUrl());
+    }
+    window.addEventListener('popstate', restorePage);
+    return () => window.removeEventListener('popstate', restorePage);
+  }, []);
+
+  useEffect(() => {
     const controller = new AbortController();
     async function refresh() {
       const revision = ++serverRevision.current;
@@ -81,6 +99,8 @@ export default function App() {
         }
       } catch {
         // The sample catalog stays available while the local API is offline.
+      } finally {
+        if (!controller.signal.aborted) setAccountReady(true);
       }
     }
     refresh();
@@ -102,8 +122,8 @@ export default function App() {
     return <MobilePreview text={text} />;
   }
 
-  const isSeller = demo.role === 'seller' && Boolean(account.seller);
   const exploring = buyerView === 'explore';
+  const isSeller = exploring && demo.role === 'seller' && Boolean(account.seller);
   const {country, city} = location;
   const localCurrency = countries[country].currency;
   const currency = exploring && demo.currency === 'local' ? localCurrency : demo.currency;
@@ -150,15 +170,34 @@ export default function App() {
     updateDemo({favorites});
   }
 
-  function showCatalog(next) {
+  function navigateBuyer(next) {
+    const url = new URL(window.location.href);
+    if (buyerPages.has(next)) url.searchParams.set('view', next);
+    else url.searchParams.delete('view');
+    if (next !== buyerView) {
+      url.hash = '';
+      window.history.pushState(null, '', url);
+    }
     setBuyerView(next);
+  }
+
+  function showCatalog(next) {
+    if (demoRef.current.role === 'seller') updateDemo({role: 'buyer'});
+    navigateBuyer(next);
     requestAnimationFrame(() => document.getElementById('catalogo')?.scrollIntoView());
+  }
+
+  function openAccount(event) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigateBuyer('account');
+    window.scrollTo(0, 0);
   }
 
   function changeRole(role) {
     setView(null);
     updateDemo({role});
-    setBuyerView('explore');
+    navigateBuyer('explore');
     setNotice('');
     window.scrollTo(0, 0);
   }
@@ -197,7 +236,7 @@ export default function App() {
       else setView({type: 'shop-setup'});
     } else if (intent === 'checkout') {
       setView({type: 'checkout', guest: false});
-    } else if (intent === 'orders') {
+    } else if (intent === 'orders' || intent === 'account-page') {
       setView(null);
     } else {
       setView({type: 'account'});
@@ -224,7 +263,8 @@ export default function App() {
       const sellerAccount = await requestApi('/account/logout', {});
       serverRevision.current += 1;
       setAccount(sellerAccount);
-      changeRole('buyer');
+      if (buyerView === 'account') updateDemo({role: 'buyer'});
+      else changeRole('buyer');
     } catch (error) {
       setNotice(serverMessage(error));
     }
@@ -307,9 +347,10 @@ export default function App() {
                   {text(tab.label)}{tab.id === 'cart' && cartCount > 0 && <span className="cart-count">{cartCount}</span>}
                 </button>
               ))}
-              {!isSeller && <button type="button" className="plain buyer-tab account-launch" aria-haspopup="dialog" onClick={() => setView({type: 'account'})}>
+              {!isSeller && <a className="plain buyer-tab account-launch" href="?view=account"
+                aria-current={buyerView === 'account' ? 'page' : undefined} onClick={openAccount}>
                 <AccountIcon />{text('Minha conta')}
-              </button>}
+              </a>}
               <select
                 id="language" className="language-select"
                 aria-label={text('Idioma')}
@@ -322,7 +363,7 @@ export default function App() {
               </select>
             </nav>
           </div>
-          {!isSeller && <div className={exploring ? 'top-actions' : 'top-actions top-actions--collection'}>
+          {!isSeller && buyerView !== 'account' && <div className={exploring ? 'top-actions' : 'top-actions top-actions--collection'}>
             {exploring && <button type="button" className="location" onClick={() => setView({type: 'location'})}>
               <span className="location-icon" aria-hidden="true">⌖</span>
               <span className="location-label">{locationLabel}</span>
@@ -370,6 +411,10 @@ export default function App() {
           />
         </section>}
 
+        {!isSeller && buyerView === 'account' && (
+          <AccountPage account={account} ready={accountReady} text={text} onAuthenticate={authenticate}
+            onGoogle={authenticateGoogle} onOrders={() => showCatalog('orders')} onSell={openSelling} onSignOut={signOut} />
+        )}
         {!isSeller && buyerView === 'cart' && (
           <Cart lines={cartLines} locale={locale} text={text} onQuantity={changeQuantity} onCheckout={beginCheckout} />
         )}

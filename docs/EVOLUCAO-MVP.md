@@ -1,0 +1,56 @@
+# Evolução do MVP do Handmade Hub
+
+## Estado atual
+
+O app é publicado na Vercel e usa Supabase para dados e fotos. O commit `37b5377` registra a ativação do Firebase em produção. Esta atualização reúne a página de conta do desktop, o ajuste visual do botão Google e o histórico do MVP. [App público](https://handmade-hub-delta.vercel.app) · [Commit da ativação do Firebase](https://github.com/thiagonunes11/handmade-hub/commit/37b53774f2c663b5689888a41f30aee9cdcc64fb)
+
+O [README](../README.md) reúne a configuração e os comandos de execução. Os registros abaixo explicam as decisões, os problemas encontrados e as correções que podem ser verificadas no projeto.
+
+## Interface, catálogo e localização
+
+| Problema ou necessidade | Solução aplicada |
+| --- | --- |
+| Botões mal distribuídos no celular | O cabeçalho ganhou linhas de marca e controles de localização. A navegação inferior concentra Explorar, Salvos, Carrinho e Conta. |
+| Botão de prévia mobile visível na interface | O botão saiu. A simulação de 390 px continua disponível em `?view=mobile` para desenvolvimento. |
+| Idioma inicial fixo | A interface detecta o idioma preferido do navegador e permite escolher português, inglês ou espanhol. A seleção manual é persistida. |
+| Localização por bairro e exemplos com pouca identidade regional | A busca passou a usar país e cidade. As imagens e peças de exemplo representam mercados do Brasil, de Portugal, do México, dos Estados Unidos e do Canadá. No Brasil, o catálogo de demonstração contempla João Pessoa e Rio de Janeiro. |
+| Preços difíceis de comparar entre mercados | O seletor muda a moeda de exibição. Anúncio, checkout e pedido preservam a moeda original. O câmbio exibido usa taxas de demonstração. |
+
+## Compra, conta e loja
+
+| Problema ou necessidade | Solução aplicada |
+| --- | --- |
+| A reserva não representava uma compra de e-commerce | O fluxo passou para carrinho, endereço de entrega, totais e confirmação do pedido. O servidor valida disponibilidade e preço. |
+| Produtos prontos e sob encomenda precisavam de regras próprias | Pronta entrega tem estoque e baixa na confirmação. Sob encomenda tem prazo em dias úteis e personalização opcional com taxa por peça. |
+| A troca de perfil na interface permitia confundir comprador e vendedor | O comprador pode navegar e comprar como visitante. Publicar, consultar vendas e marcar envio exigem permissão verificada pela API. |
+| Compradores só viam os pedidos guardados no próprio navegador | Compras feitas com sessão são associadas à conta e aparecem em outros dispositivos após o login. Pedidos de visitante continuam acessíveis com a referência guardada naquele navegador. |
+| O fluxo de vendedor terminava em uma simples ativação | A abertura da loja agora pede nome público, país, cidade e história opcional. A revisão inclui a confirmação de que as peças são feitas pela pessoa, seguida do primeiro anúncio. O servidor bloqueia nomes duplicados e o painel permite editar a loja. |
+| O botão Sell competia com a compra na home | A entrada para vender foi movida para a conta. O titular encontra **Abrir minha loja** ou **Painel do vendedor** de acordo com a permissão da conta. |
+| No desktop, Minha conta abria um menu antes de oferecer login | O cabeçalho abre `?view=account`. Visitantes veem o formulário na própria página. Depois do login, a página apresenta pedidos, loja e saída. No celular, o botão Conta continua abrindo o menu existente. |
+| O botão de Google parecia uma ação genérica do aplicativo | O login recebeu fundo branco, contorno cinza e o ícone oficial do Google. O mesmo botão é usado na página de conta e nos diálogos de autenticação. |
+| Sessões, pedidos e cadastro precisavam usar a identidade do Firebase | Contas novas usam Firebase quando configurado. A API converte uma identidade Firebase validada em sessão do app e conserva as contas existentes com senha local. Supabase continua responsável por lojas e pedidos. |
+| O domínio da Vercel ainda não estava autorizado no Firebase | O domínio público da Vercel foi incluído na lista de domínios autorizados do Firebase. A abertura da tela real do Google foi verificada no site publicado. |
+
+## Infraestrutura e publicação
+
+| Problema ou necessidade | Solução aplicada |
+| --- | --- |
+| O primeiro protótipo precisava de um projeto fácil de manter e publicar | A base foi organizada em React, Vite e Express. O projeto local ficou em `D:/Handmade-Hub/react-app`. O GitHub usa a branch `main` e tem um [AGENTS.md](../AGENTS.md) para manutenção. |
+| SQLite local não compartilhava dados com a versão online | O MVP usa Supabase Postgres e Storage. SQLite permanece disponível para testes locais isolados. O schema de contas, lojas e pedidos é privado. O bucket público serve fotos do catálogo. |
+| A conexão ao Postgres exigia configuração compatível com IPv4 e TLS | A conexão hospedada usa o Session pooler, validação `verify-full` e um certificado público incluído no projeto. Os valores de conexão ficam fora do Git. |
+| A hospedagem inicial servia a página, mas retornava 404 para a API | A Vercel serve o build do Vite e encaminha `/api/*` à função Express. Frontend e API compartilham a origem. O cookie de sessão é seguro sob HTTPS. |
+| O comando local da Vercel esbarrou em permissões de symlink no Windows | O deploy foi feito pela integração da Vercel com o GitHub. O build remoto e as rotas públicas foram validados. |
+| Houve relatos de `hook failed` e pedido para desligar uma checagem do Claude Code | É um assunto da configuração local da ferramenta. O histórico deste repositório não permite confirmar que o hook foi desabilitado. |
+
+## Validação e limites do MVP
+
+- Os fluxos de compra com conta e como visitante, histórico em outra sessão, privacidade dos pedidos, abertura de loja, primeiro anúncio, estoque e envio foram exercitados no navegador com bancos isolados.
+- A página de conta do desktop foi exercitada em português, inglês e espanhol. O teste percorreu cadastro, pedidos, acesso à abertura de loja, saída, atualização da página e histórico do navegador. O botão Conta no celular manteve o fluxo existente.
+- Em produção, foram verificados o frontend, o catálogo conectado ao Supabase, a proteção de pedidos e a entrada de login com Firebase. A verificação do Google foi até a tela de seleção da conta. A autorização com uma conta Google real fica pendente de um teste de ponta a ponta com um usuário de teste.
+- Pagamento, frete e conversão cambial são simulados. O cadastro de loja dispensa documentos e dados bancários. A publicação de anúncios e os pedidos do MVP não envolvem cobranças reais.
+
+## Referências de produto
+
+- O cadastro do Handmade Hub segue a abertura de ateliê do Etsy como referência, com registro de loja e primeiro anúncio. Os guias do Mercado Livre e da Amazon ajudaram a identificar quais etapas pertencem a uma operação comercial real. [Etsy](https://help.etsy.com/hc/en-us/articles/115015672808-How-to-Open-an-Etsy-Shop) · [Mercado Livre](https://vendedores.mercadolivre.com.br/nota/como-validar-passo-a-passo-a-identidade-da-sua-empresa?guideKeyId=GE70&moduleKeyId=MO332) · [Amazon](https://venda.amazon.com.br/guia-cadastro-vendedor-amazon)
+- O botão segue a opção clara das diretrizes de identidade do Google. [Diretrizes de marca do Google](https://developers.google.com/identity/branding-guidelines)
+- A página dedicada de login e o acesso à área da conta após autenticação têm como referência o fluxo do eBay. [Entrada do eBay](https://signin.ebay.com/signin/) · [Área My eBay](https://www.ebay.com/help/account/using-ebay/using-ebay?id=5185)

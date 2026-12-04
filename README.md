@@ -2,6 +2,8 @@
 
 Protótipo mobile-first de marketplace de artesanato com React e Vite no frontend e Express na API. O MVP usa Supabase em nuvem e o desenvolvimento local pode usar SQLite. O catálogo de exemplo abre no Brasil, com peças inspiradas em João Pessoa e no Rio de Janeiro. Também inclui Portugal, México, Estados Unidos e Canadá. Os nomes dos ateliês são fictícios e as imagens foram geradas para a demonstração.
 
+[Histórico de problemas, soluções e validações](docs/EVOLUCAO-MVP.md)
+
 ## Rodar localmente
 
 Requer **Node.js 24** e npm. Na raiz do repositório:
@@ -48,7 +50,7 @@ Em **Settings → Environment Variables**, adicione `SUPABASE_DB_URL`, `SUPABASE
 
 ## Contas e Firebase
 
-Em **Minha conta**, compradores entram, criam uma conta e acompanham pedidos associados à sessão em qualquer dispositivo. O checkout também aceita visitantes, cujos pedidos ficam acessíveis no navegador usado na compra. Em **Minha conta → Abrir minha loja**, o titular da conta cadastra o nome público, a localização e a história opcional do ateliê. Após revisar e confirmar que vende peças feitas por ele, abre a loja e pode publicar o primeiro anúncio. A origem do ateliê define a moeda inicial de um anúncio. Os dados da loja podem ser editados no painel. Documentos e dados bancários não fazem parte do cadastro do MVP.
+No desktop, **Minha conta** abre a página de login diretamente. Depois de entrar, a página reúne pedidos, loja e saída da sessão. No celular, **Conta** continua na barra inferior. Os pedidos feitos com conta podem ser acompanhados em qualquer dispositivo. O checkout também aceita visitantes, cujos pedidos ficam acessíveis no navegador usado na compra. Em **Minha conta → Abrir minha loja**, o titular da conta cadastra o nome público, a localização e a história opcional do ateliê. Após revisar e confirmar que vende peças feitas por ele, abre a loja e pode publicar o primeiro anúncio. A origem do ateliê define a moeda inicial de um anúncio. Os dados da loja podem ser editados no painel. Documentos e dados bancários não fazem parte do cadastro do MVP.
 
 Para usar o Firebase Authentication nas novas contas, habilite **E-mail/senha** e **Google** em **Authentication → Método de login**. Em **Configurações do projeto → Geral → Seus aplicativos**, registre um app Web e configure estes valores na API:
 
@@ -59,7 +61,7 @@ Para usar o Firebase Authentication nas novas contas, habilite **E-mail/senha** 
 | `FIREBASE_PROJECT_ID` | `projectId` |
 | `FIREBASE_APP_ID` | `appId` |
 
-Adicione `handmade-hub-delta.vercel.app` e `localhost` em **Authentication → Configurações → Domínios autorizados**. A opção **Continuar com Google** aparece quando a configuração Web está completa. Na Vercel, adicione as quatro variáveis em **Production** e publique novamente. Sem essa variável, a API usa a autenticação existente do Handmade Hub. As contas já cadastradas com senha local continuam usando essa senha. A entrada com Google só reutiliza contas associadas à mesma identidade do Firebase. Os pedidos e as permissões ficam no banco do Handmade Hub.
+Adicione `handmade-hub-delta.vercel.app` e `localhost` em **Authentication → Configurações → Domínios autorizados**. A opção **Continuar com Google** aparece quando a configuração Web está completa. Na Vercel, adicione as quatro variáveis em **Production** e publique novamente. Sem `FIREBASE_API_KEY`, a API usa a autenticação local do Handmade Hub. As contas já cadastradas com senha local continuam usando essa senha. A entrada com Google só reutiliza contas associadas à mesma identidade do Firebase. Os pedidos e as permissões ficam no banco do Handmade Hub.
 
 [Guia de login com Google](https://firebase.google.com/docs/auth/web/google-signin) · [Firebase Authentication com e-mail e senha](https://firebase.google.com/docs/auth/web/password-auth) · [API REST do Firebase Authentication](https://firebase.google.com/docs/reference/rest/auth)
 
@@ -79,9 +81,10 @@ O frete, o pagamento e as taxas de câmbio são simulados. Use credenciais e end
 | `src/Catalog.jsx` | Exploração e favoritos |
 | `src/Commerce.jsx` | Carrinho, checkout e pedidos do comprador |
 | `src/Dialogs.jsx` | Detalhes, localização, filtros e anúncio |
-| `src/AccountLogin.jsx` e `src/SellerDashboard.jsx` | Acesso à conta, anúncios e pedidos do vendedor |
+| `src/AccountPage.jsx` e `src/AccountLogin.jsx` | Área da conta no desktop e formulário de acesso |
+| `src/SellerDashboard.jsx` | Anúncios e pedidos do vendedor |
 | `src/catalog.js`, `src/i18n.js` e `src/styles.css` | Catálogo de exemplo, traduções e layout |
-| `server/api.js` e `server/orders.js` | Autenticação, anúncios, pedidos e estoque |
+| `server/api.js`, `server/accounts.js` e `server/orders.js` | Autenticação, anúncios, pedidos e estoque |
 | `server/database.js` e `server/images.js` | Postgres, SQLite e armazenamento das fotos |
 | `public/` | Imagens do catálogo fictício |
 | `AGENTS.md` | Orientações de manutenção e verificação |

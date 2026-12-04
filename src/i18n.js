@@ -1,4 +1,8 @@
 const translations = {
+  "Carregando sua conta…": ["Loading your account…", "Cargando tu cuenta…"],
+  "Acompanhe suas compras.": ["Track your purchases.", "Haz seguimiento de tus compras."],
+  "Gerencie seus anúncios e vendas.": ["Manage your listings and sales.", "Gestiona tus anuncios y ventas."],
+  "Cadastre seu ateliê e publique suas peças.": ["Set up your studio and list your items.", "Configura tu taller y publica tus piezas."],
   "Continuar com Google": ["Continue with Google", "Continuar con Google"],
   "Permita a janela do Google e tente de novo.": ["Allow the Google pop-up and try again.", "Permite la ventana de Google e inténtalo de nuevo."],
   "Não foi possível entrar com Google. Tente novamente.": ["Could not sign in with Google. Try again.", "No se pudo iniciar sesión con Google. Inténtalo de nuevo."],
