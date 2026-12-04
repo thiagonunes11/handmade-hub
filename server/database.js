@@ -10,6 +10,11 @@ const schema = [
   'CREATE TABLE IF NOT EXISTS handmade.shops (account_id TEXT PRIMARY KEY REFERENCES handmade.sellers(id), name_key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, country TEXT NOT NULL, city TEXT NOT NULL, story TEXT NOT NULL, accepted BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.sessions (token TEXT PRIMARY KEY, seller_id TEXT NOT NULL REFERENCES handmade.sellers(id), expires BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.listings (id TEXT PRIMARY KEY, seller_id TEXT NOT NULL REFERENCES handmade.sellers(id), payload TEXT NOT NULL, created BIGINT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS handmade.demo_catalog (' +
+    'id INTEGER PRIMARY KEY, title TEXT NOT NULL, maker TEXT NOT NULL, country TEXT NOT NULL, city TEXT NOT NULL, ' +
+    'category TEXT NOT NULL, price NUMERIC(10, 2) NOT NULL CHECK (price > 0), position TEXT NOT NULL, color TEXT NOT NULL, ' +
+    'description TEXT NOT NULL, story TEXT NOT NULL, stock INTEGER NOT NULL DEFAULT 1 CHECK (stock >= 0), ' +
+    "translations JSONB NOT NULL DEFAULT '{}')",
   'CREATE TABLE IF NOT EXISTS handmade.orders (id TEXT PRIMARY KEY, token TEXT NOT NULL, payload TEXT NOT NULL, created BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.order_lines (id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES handmade.orders(id), listing_id TEXT NOT NULL, seller_id TEXT REFERENCES handmade.sellers(id), quantity INTEGER NOT NULL, payload TEXT NOT NULL, shipped INTEGER NOT NULL DEFAULT 0)',
   'CREATE TABLE IF NOT EXISTS handmade.buyer_orders (order_id TEXT PRIMARY KEY REFERENCES handmade.orders(id), account_id TEXT NOT NULL REFERENCES handmade.sellers(id))',

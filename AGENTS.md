@@ -15,7 +15,7 @@ Handmade Hub é um protótipo mobile-first de marketplace de artesanato. O front
 
 - `src/App.jsx` reúne navegação, sessão, catálogo e preferências. `src/AccountPage.jsx` abre direto no desktop. `src/AccountLogin.jsx` compartilha o formulário de entrada com os diálogos.
 - `src/Dialogs.jsx`, `src/Commerce.jsx` e `src/SellerDashboard.jsx` concentram os fluxos de anúncio, compra e envio.
-- `src/catalog.js` contém países, cidades, moedas e os produtos de demonstração. `src/i18n.js` contém traduções. Ao mudar textos da interface, confira português, inglês e espanhol.
+- `src/catalog.js` contém países, cidades, moedas e os dados originais do catálogo de demonstração. `npm run import:demo` importa as peças para `handmade.demo_catalog`, usado pelo catálogo e pelo checkout hospedados. `src/i18n.js` contém traduções. Ao mudar textos da interface, confira português, inglês e espanhol.
 - `vercel.json` serve o frontend na Vercel e encaminha `/api/*` à função em `api/marketplace.js`. Configure os segredos do Supabase no ambiente Production.
 - `server/accounts.js` gerencia sessões, autenticação e perfil de vendedor. `server/api.js` valida anúncios. `server/orders.js` valida e grava pedidos, atualiza a disponibilidade e registra envios.
 - `server/database.js` mantém o schema privado no Postgres e o equivalente no SQLite. `server/images.js` envia fotos para o Storage. Mantenha as chaves do Supabase no servidor.

@@ -1,7 +1,8 @@
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { mountAccounts } from './accounts.js';
-import { categories, countries, seed } from '../src/catalog.js';
+import { categories, countries } from '../src/catalog.js';
+import { openDemoCatalog } from './demoCatalog.js';
 import { createOrders } from './orders.js';
 import { openDatabase } from './database.js';
 import { openImageStorage } from './images.js';
@@ -52,7 +53,8 @@ export async function createApi(env = process.env) {
 
   const images = await openImageStorage(mode, env);
   const db = await openDatabase(mode, env);
-  const orders = createOrders(db);
+  const demoCatalog = openDemoCatalog(db, mode);
+  const orders = createOrders(db, demoCatalog);
   const listings = 'SELECT l.id, l.payload, s.account_id AS shop_id, s.name AS shop_name, s.story AS shop_story, ' +
     's.city AS shop_city, s.country AS shop_country FROM handmade.listings AS l LEFT JOIN handmade.shops AS s ON s.account_id = l.seller_id';
   const shopFor = id => db.one('SELECT name, country, city, story FROM handmade.shops WHERE account_id = $1', [id]);
@@ -97,8 +99,8 @@ export async function createApi(env = process.env) {
   mountAccounts(app, db, env, sellerDetails);
 
   app.get('/listings', async (request, response) => {
-    const rows = await db.all(listings + ' ORDER BY l.created DESC');
-    response.json(await orders.withAvailability([...rows.map(listing), ...seed]));
+    const [rows, examples] = await Promise.all([db.all(listings + ' ORDER BY l.created DESC'), demoCatalog.list()]);
+    response.json(await orders.withAvailability([...rows.map(listing), ...examples]));
   });
 
   app.post('/listings', async (request, response) => {

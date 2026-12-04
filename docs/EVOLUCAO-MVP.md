@@ -36,6 +36,7 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 | Problema ou necessidade | Solução aplicada |
 | --- | --- |
 | O primeiro protótipo precisava de um projeto fácil de manter e publicar | A base foi organizada em React, Vite e Express. O projeto local ficou em `D:/Handmade-Hub/react-app`. O GitHub usa a branch `main` e tem um [AGENTS.md](../AGENTS.md) para manutenção. |
+| A versão online mostrava o catálogo fictício a partir do código | As 14 peças foram importadas em `handmade.demo_catalog`, preservando IDs, preços e traduções. O catálogo e o checkout hospedados leem esses registros. |
 | SQLite local não compartilhava dados com a versão online | O MVP usa Supabase Postgres e Storage. SQLite permanece disponível para testes locais isolados. O schema de contas, lojas e pedidos é privado. O bucket público serve fotos do catálogo. |
 | A conexão ao Postgres exigia configuração compatível com IPv4 e TLS | A conexão hospedada usa o Session pooler, validação `verify-full` e um certificado público incluído no projeto. Os valores de conexão ficam fora do Git. |
 | A hospedagem inicial servia a página, mas retornava 404 para a API | A Vercel serve o build do Vite e encaminha `/api/*` à função Express. Frontend e API compartilham a origem. O cookie de sessão é seguro sob HTTPS. |

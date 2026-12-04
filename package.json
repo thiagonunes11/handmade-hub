@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "import:demo": "node server/import-demo-catalog.js"
   },
   "dependencies": {
     "@firebase/app": "^0.16.7",

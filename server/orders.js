@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { countries, seed } from '../src/catalog.js';
+import { countries } from '../src/catalog.js';
 import { fulfillmentFor, shippingCents, unitCents } from '../src/commerce.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -34,8 +34,7 @@ function readDraft(body) {
   return {id: body.id, token: hash(body.token), country: body.country, address, items};
 }
 
-export function createOrders(db) {
-  const exampleListings = new Map(seed.map(item => [item.id, item]));
+export function createOrders(db, demoCatalog) {
   const findOrder = 'SELECT o.id, o.token, o.payload, b.account_id FROM handmade.orders AS o ' +
     'LEFT JOIN handmade.buyer_orders AS b ON b.order_id = o.id WHERE o.id = $1';
 
@@ -60,7 +59,7 @@ export function createOrders(db) {
       const lines = [];
       for (const requested of draft.items) {
         const row = await tx.one('SELECT id, seller_id, payload FROM handmade.listings WHERE id = $1', [requested.id]);
-        const item = row ? {...JSON.parse(row.payload), id: row.id} : exampleListings.get(requested.id);
+        const item = row ? {...JSON.parse(row.payload), id: row.id} : await demoCatalog.find(tx, requested.id);
         const seller = row?.seller_id ?? null;
         if (!item || item.country !== draft.country) return {error: 'checkout_unavailable', status: 409};
         if (seller && seller === sellerId) return {error: 'own_listing', status: 409};

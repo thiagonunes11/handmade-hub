@@ -68,7 +68,7 @@ export const displayCurrencies = ['local', ...Object.keys(demoExchangeRates)];
 export function itemCopy(item, locale) {
   const english = locale === 'en';
   const spanish = locale === 'es';
-  const example = (spanish ? spanishSeed : englishSeed)[item.id];
+  const example = item.translations ? item.translations[locale] : (spanish ? spanishSeed : englishSeed)[item.id];
   if (example && !english && !spanish) return item;
 
   const defaultDescription = 'Peça artesanal.';

@@ -40,6 +40,10 @@ A conexão do Postgres usa `sslmode=verify-full` por padrão. Para os endereços
 
 [Conexão Postgres do Supabase](https://supabase.com/docs/guides/database/connecting-to-postgres) · [Chaves de API](https://supabase.com/docs/guides/api/api-keys)
 
+### Catálogo de demonstração
+
+Execute `npm run import:demo` para importar as 14 peças fictícias no banco apontado por `SUPABASE_DB_URL`. O catálogo online e o checkout consultam a tabela `handmade.demo_catalog`. O comando conserva os IDs e pode ser repetido sem substituir edições feitas na tabela. Os anúncios publicados por vendedores continuam em `handmade.listings`. As imagens de demonstração são recursos estáticos do frontend. O Storage recebe as fotos enviadas pelos vendedores.
+
 ## Publicar na Vercel
 
 O `vercel.json` publica o build Vite e encaminha `/api/*` para a função Express em `api/marketplace.js`. A função usa o Supabase para persistência.
