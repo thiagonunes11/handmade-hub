@@ -2,6 +2,7 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { mountAccounts } from './accounts.js';
 import { categories, countries } from '../src/catalog.js';
+import { fulfillmentFor, isPickupLocation } from '../src/commerce.js';
 import { openDemoCatalog } from './demoCatalog.js';
 import { createOrders } from './orders.js';
 import { openDatabase } from './database.js';
@@ -24,6 +25,16 @@ function cleanFulfillment(details) {
   return null;
 }
 
+function cleanPickup(pickup, location) {
+  if (pickup === null) return null;
+  const instructions = cleanText(pickup?.instructions, 180);
+  return instructions && isPickupLocation(location) ? {instructions} : undefined;
+}
+
+function validPrice(price) {
+  return Number.isFinite(price) && price > 0 && price <= 999999;
+}
+
 function cleanListing(body = {}) {
   const title = cleanText(body.title, 75);
   const maker = cleanText(body.maker, 55);
@@ -31,12 +42,59 @@ function cleanListing(body = {}) {
   const story = cleanText(body.story, 480);
   const {country, city, category, price, image} = body;
   const fulfillment = cleanFulfillment(body.fulfillment);
+  const pickup = cleanPickup(body.pickup ?? null, {country, city});
   if (!title || !maker || description === null || story === null ||
       !Object.hasOwn(countries, country) || !countries[country].cities.includes(city) ||
-      !fulfillment || !categories.slice(1).includes(category) || !Number.isFinite(price) || price <= 0 || price > 999999 ||
+      !fulfillment || pickup === undefined || !categories.slice(1).includes(category) ||
+      !validPrice(price) ||
       typeof image !== 'string' || image.length > 1_650_000 ||
       !/^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(image)) return null;
-  return {title, maker, description, story, country, city, category, price, image, fulfillment};
+  return {title, maker, description, story, country, city, category, price, image, fulfillment, pickup};
+}
+
+const listingPatchFields = ['title', 'description', 'price', 'category', 'paused', 'pickup',
+  'availableStock', 'productionDays', 'personalizationFeeCents'];
+
+function editListing(item, patch) {
+  const updated = {...item};
+  const has = key => Object.hasOwn(patch, key);
+  if (has('title')) {
+    updated.title = cleanText(patch.title, 75);
+    if (!updated.title) return null;
+  }
+  if (has('description')) {
+    updated.description = cleanText(patch.description, 320);
+    if (updated.description === null) return null;
+  }
+  if (has('price')) {
+    if (!validPrice(patch.price)) return null;
+    updated.price = patch.price;
+  }
+  if (has('category')) {
+    if (!categories.slice(1).includes(patch.category)) return null;
+    updated.category = patch.category;
+  }
+  if (has('paused')) {
+    if (typeof patch.paused !== 'boolean') return null;
+    updated.paused = patch.paused;
+  }
+  if (has('pickup')) {
+    updated.pickup = cleanPickup(patch.pickup, item);
+    if (updated.pickup === undefined) return null;
+  }
+  const fulfillment = fulfillmentFor(item);
+  if (has('productionDays') || has('personalizationFeeCents')) {
+    if (fulfillment.mode !== 'made') return null;
+    updated.fulfillment = cleanFulfillment({
+      ...fulfillment,
+      ...(has('productionDays') && {productionDays: patch.productionDays}),
+      ...(has('personalizationFeeCents') && {personalizationFeeCents: patch.personalizationFeeCents}),
+    });
+    if (!updated.fulfillment) return null;
+  }
+  if (has('availableStock') && (fulfillment.mode !== 'ready' ||
+      !Number.isInteger(patch.availableStock) || patch.availableStock < 0 || patch.availableStock > 999)) return null;
+  return updated;
 }
 
 export async function createApi(env = process.env) {
@@ -85,7 +143,7 @@ export async function createApi(env = process.env) {
 
   app.use(async (request, response, next) => {
     response.set('Cache-Control', 'no-store');
-    if (request.method === 'POST') {
+    if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method)) {
       const origin = request.get('origin');
       const expectedOrigin = request.protocol + '://' + request.get('host');
       if ((origin && origin !== expectedOrigin) || request.get('sec-fetch-site') === 'cross-site') {
@@ -100,7 +158,41 @@ export async function createApi(env = process.env) {
 
   app.get('/listings', async (request, response) => {
     const [rows, examples] = await Promise.all([db.all(listings + ' ORDER BY l.created DESC'), demoCatalog.list()]);
-    response.json(await orders.withAvailability([...rows.map(listing), ...examples]));
+    response.json(await orders.withAvailability([...rows.map(listing).filter(item => !item.paused), ...examples]));
+  });
+
+  app.patch('/seller/listings/:id', async (request, response) => {
+    if (!request.seller) return response.status(401).json({error: 'seller_login_required'});
+    const {id} = request.params;
+    const sellerId = request.seller.id;
+    const patch = request.body;
+    const keys = Object.keys(patch ?? {});
+    if (!keys.length || keys.some(key => !listingPatchFields.includes(key))) {
+      return response.status(400).json({error: 'invalid_listing'});
+    }
+    const result = await db.transaction(async tx => {
+      await tx.lock(['listing:' + id]);
+      const row = await tx.one(listings + ' WHERE l.id = $1 AND l.seller_id = $2', [id, sellerId]);
+      if (!row) return {status: 404, error: 'listing_unavailable'};
+      const updated = editListing(JSON.parse(row.payload), patch);
+      if (!updated) return {status: 400, error: 'invalid_listing'};
+
+      let fulfillment = fulfillmentFor(updated);
+      let availableStock = null;
+      if (fulfillment.mode === 'ready') {
+        const sold = await tx.one('SELECT COALESCE(SUM(quantity), 0) AS count FROM handmade.order_lines WHERE listing_id = $1', [id]);
+        const soldCount = Number(sold.count);
+        if (Object.hasOwn(patch, 'availableStock')) {
+          fulfillment = {...fulfillment, stock: soldCount + patch.availableStock};
+          updated.fulfillment = fulfillment;
+        }
+        availableStock = Math.max(0, fulfillment.stock - soldCount);
+      }
+      const payload = JSON.stringify(updated);
+      await tx.run('UPDATE handmade.listings SET payload = $3 WHERE id = $1 AND seller_id = $2', [id, sellerId, payload]);
+      return {item: {...listing({...row, payload}), fulfillment, availableStock}};
+    });
+    return result.error ? response.status(result.status).json({error: result.error}) : response.json(result.item);
   });
 
   app.post('/listings', async (request, response) => {

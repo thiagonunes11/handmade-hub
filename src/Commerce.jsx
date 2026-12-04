@@ -1,37 +1,39 @@
 import { useEffect, useState } from 'react';
 import { countries } from './catalog.js';
-import { formatAmount, fulfillmentFor, fulfillmentLabel, remainingStock, shippingCents, unitCents } from './commerce.js';
+import { formatAmount, fulfillmentFor, fulfillmentLabel, pickupInstructionsFor, remainingStock, shippingCents, unitCents } from './commerce.js';
 import { getOrder, requestApi, serverMessage } from './api.js';
 
 export function ProductionTime({ days, text }) {
   return <>{days} {text(days === 1 ? 'dia útil de produção' : 'dias úteis de produção')}</>;
 }
 
-export function FulfillmentFields({ currency, text }) {
-  const [mode, setMode] = useState('ready');
-  const [personalized, setPersonalized] = useState(false);
+export function FulfillmentFields({ item, currency, text }) {
+  const fulfillment = item && fulfillmentFor(item);
+  const [mode, setMode] = useState(fulfillment?.mode ?? 'ready');
+  const [personalized, setPersonalized] = useState(Boolean(fulfillment?.personalizationFeeCents));
   return (
     <fieldset className="commerce-fields">
       <legend>{text('Disponibilidade da peça')}</legend>
-      <label>
+      {item ? <p className="meta">{text(fulfillmentLabel(item))}</p> : <label>
         {text('Tipo de disponibilidade')}
         <select name="fulfillmentMode" value={mode} onChange={event => setMode(event.target.value)}>
           <option value="ready">{text('Pronta entrega')}</option>
           <option value="made">{text('Sob encomenda')}</option>
         </select>
-      </label>
+      </label>}
       {mode === 'ready' ? (
-        <label>{text('Quantidade em estoque')}<input name="stock" type="number" min={1} max={999} step={1} defaultValue={1} required /></label>
+        <label>{text('Quantidade em estoque')}<input name="stock" type="number" min={item ? 0 : 1} max={999} step={1} defaultValue={item ? remainingStock(item) : 1} required /></label>
       ) : (
         <>
-          <label>{text('Prazo de produção em dias úteis')}<input name="productionDays" type="number" min={1} max={365} step={1} required /></label>
+          <label>{text('Prazo de produção em dias úteis')}<input name="productionDays" type="number" min={1} max={365} step={1} defaultValue={fulfillment?.productionDays} required /></label>
           <label className="check">
             <input type="checkbox" name="personalizationEnabled" checked={personalized} onChange={event => setPersonalized(event.target.checked)} />
             {text('Oferecer personalização')}
           </label>
           {personalized && <label>
             {text('Taxa por peça personalizada') + ' · ' + currency}
-            <input name="personalizationFee" type="number" min="0.01" max="999999" step="0.01" required />
+            <input name="personalizationFee" type="number" min="0.01" max="999999" step="0.01"
+              defaultValue={fulfillment?.personalizationFeeCents ? fulfillment.personalizationFeeCents / 100 : undefined} required />
           </label>}
         </>
       )}
@@ -78,13 +80,13 @@ export function ProductPurchase({ item, commerce, ownListing, locale, text, onAd
   );
 }
 
-function Totals({ subtotal, country, locale, text }) {
+function Totals({ subtotal, country, locale, text, pickup = false }) {
   const {currency} = countries[country];
-  const shipping = shippingCents[country];
+  const shipping = pickup ? 0 : shippingCents[country];
   return (
     <dl className="order-totals">
       <div><dt>{text('Subtotal')}</dt><dd>{formatAmount(subtotal, currency, locale)}</dd></div>
-      <div><dt>{text('Frete simulado')}</dt><dd>{formatAmount(shipping, currency, locale)}</dd></div>
+      <div><dt>{text(pickup ? 'Frete' : 'Frete simulado')}</dt><dd>{formatAmount(shipping, currency, locale)}</dd></div>
       <div><dt>{text('Total')}</dt><dd>{formatAmount(subtotal + shipping, currency, locale)}</dd></div>
     </dl>
   );
@@ -144,17 +146,23 @@ export function Checkout({ lines, locale, text, countryName, onOrder, guest }) {
   const [reference] = useState(newCheckout);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const country = lines[0]?.item?.country;
-  if (!country) return <h2 id="panel-title">{text('Seu carrinho está vazio.')}</h2>;
+  const [method, setMethod] = useState('delivery');
+  const country = lines.find(line => line.item)?.item.country;
+  const pickupAvailable = Boolean(country) && lines.every(({item}) => pickupInstructionsFor(item));
+  const pickup = pickupAvailable && method === 'pickup';
+  const checkoutReady = country && lines.every(line => line.item?.country === country && line.quantity <= remainingStock(line.item));
 
   async function submit(event) {
     event.preventDefault();
-    const address = Object.fromEntries(new FormData(event.currentTarget));
+    const data = new FormData(event.currentTarget);
+    data.delete('methodChoice');
+    const contact = Object.fromEntries(data);
     setSubmitting(true);
     setError('');
     try {
       await onOrder({
-        ...reference, country, address, guest,
+        ...reference, country, guest,
+        ...(pickup ? {deliveryMethod: 'pickup', pickupContact: contact} : {deliveryMethod: 'delivery', address: contact}),
         items: lines.map(({id, quantity, personalization}) => ({id, quantity, personalization})),
       });
     } catch (failure) {
@@ -167,19 +175,33 @@ export function Checkout({ lines, locale, text, countryName, onOrder, guest }) {
     <>
       <h2 id="panel-title">{text('Finalizar pedido')}</h2>
       {guest && <p className="meta">{text('Você está comprando como visitante.')}</p>}
-      <form className="form" onSubmit={submit}>
-        <fieldset className="commerce-fields">
+      {country && <form className="form" onSubmit={submit}>
+        {pickupAvailable && <fieldset className="commerce-fields">
+          <legend>{text('Forma de recebimento')}</legend>
+          <label className="check"><input type="radio" name="methodChoice" value="delivery" checked={!pickup}
+            onChange={() => setMethod('delivery')} />{text('Entrega (frete simulado)')}</label>
+          <label className="check"><input type="radio" name="methodChoice" value="pickup" checked={pickup}
+            onChange={() => setMethod('pickup')} />{text('Retirada local combinada')}</label>
+        </fieldset>}
+        {pickup ? <fieldset className="commerce-fields" key="pickup">
+          <legend>{text('Contato para retirada')}</legend>
+          <label>{text('Nome para retirada')}<input name="name" autoComplete="name" maxLength={90} required /></label>
+          <label>{text('Telefone para contato')}<input name="phone" type="tel" autoComplete="tel" maxLength={30} required /></label>
+          <ul className="order-items">
+            {lines.map(({id, item}) => <li key={id}><strong>{item.title}</strong><span className="meta">{pickupInstructionsFor(item)}</span></li>)}
+          </ul>
+        </fieldset> : <fieldset className="commerce-fields" key="delivery">
           <legend>{text('Endereço de entrega')} · {countryName(country)}</legend>
           <label>{text('Nome do destinatário')}<input name="name" autoComplete="shipping name" maxLength={90} required /></label>
           <label>{text('Rua, número e complemento')}<input name="street" autoComplete="shipping street-address" maxLength={180} required /></label>
           <label>{text('Cidade de entrega')}<input name="city" autoComplete="shipping address-level2" maxLength={90} required /></label>
           <label>{text('Código postal')}<input name="postalCode" autoComplete="shipping postal-code" maxLength={20} required /></label>
-        </fieldset>
-        <Totals subtotal={subtotalFor(lines)} country={country} locale={locale} text={text} />
+        </fieldset>}
+        <Totals subtotal={subtotalFor(lines)} country={country} locale={locale} text={text} pickup={pickup} />
         <p className="meta">{text('Pagamento simulado. Nenhum valor será cobrado.')}</p>
-        {error && <p className="form-error" role="alert">{text(error)}</p>}
-        <button className="primary" disabled={submitting} type="submit">{text('Confirmar pedido')}</button>
-      </form>
+        <button className="primary" disabled={submitting || !checkoutReady} type="submit">{text('Confirmar pedido')}</button>
+      </form>}
+      {(error || !checkoutReady) && <p className="form-error" role="alert">{text(error || 'Revise a disponibilidade antes de continuar.')}</p>}
     </>
   );
 }
@@ -220,17 +242,25 @@ export function BuyerOrders({ user, references, locale, text, onSignIn }) {
           <article key={order.id} className="commerce-card">
             <h2>{text('Pedido')} #{order.id.slice(0, 8).toUpperCase()}</h2>
             <p className="meta">{new Intl.DateTimeFormat(locale, {dateStyle: 'medium'}).format(order.created)}</p>
+            {order.deliveryMethod === 'pickup' && <>
+              <p><strong>{text('Retirada local combinada')}</strong></p>
+              <p className="meta">{text('Contato para retirada')} · {order.pickupContact.name} · {order.pickupContact.phone}</p>
+            </>}
             <ul className="order-items">
               {order.items.map(line => (
                 <li key={line.itemId}>
                   <strong>{line.quantity} × {line.title}</strong>
-                  <span className="meta">{text(line.shipped ? 'Enviado' : 'Em preparação')}
-                    {!line.shipped && line.mode === 'made' && <> · <ProductionTime days={line.productionDays} text={text} /></>}
+                  <span className="meta">{text(order.deliveryMethod === 'pickup'
+                    ? (line.pickupCompleted ? 'Retirada concluída' : 'Retirada a combinar')
+                    : (line.shipped ? 'Enviado' : 'Em preparação'))}
+                    {!line.shipped && !line.pickupCompleted && line.mode === 'made' && <> · <ProductionTime days={line.productionDays} text={text} /></>}
                   </span>
+                  {line.pickupInstructions && <span className="meta">{text('Instruções de retirada')} · {line.pickupInstructions}</span>}
                   {line.personalization && <span className="meta">{text('Personalização')} · {line.personalization}</span>}
                 </li>
               ))}
             </ul>
+            {order.deliveryMethod === 'pickup' && <p className="meta">{text('Frete')} · {formatAmount(order.shippingCents, order.currency, locale)}</p>}
             <p className="price">{text('Total')} · {formatAmount(order.totalCents, order.currency, locale)}</p>
           </article>
         ))}

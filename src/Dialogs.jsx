@@ -5,7 +5,7 @@ import { preparePhoto } from './storage.js';
 import AccountLogin from './AccountLogin.jsx';
 import { serverMessage } from './api.js';
 import { Checkout, FulfillmentFields, ProductPurchase, ProductionTime } from './Commerce.jsx';
-import { amountInCents, fulfillmentFor, fulfillmentLabel, remainingStock } from './commerce.js';
+import { amountInCents, fulfillmentFor, fulfillmentLabel, isPickupLocation, remainingStock } from './commerce.js';
 
 function LocationFields({ selection, onChange, text, countryName, selling = false, shop = false, existingItems = [] }) {
   const { country, city } = selection;
@@ -100,11 +100,29 @@ function FilterForm({ filters, currency, text, onApply, close }) {
   );
 }
 
-function ListingForm({ location, shop, text, countryName, onPublish, close }) {
-  const pickupCities = countries[location.country].cities;
+function PickupFields({ pickup, text }) {
+  const [enabled, setEnabled] = useState(Boolean(pickup));
+  return (
+    <fieldset className="commerce-fields">
+      <legend>{text('Retirada local combinada')}</legend>
+      <label className="check">
+        <input name="pickupEnabled" type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />
+        {text('Oferecer retirada em João Pessoa')}
+      </label>
+      {enabled && <label>{text('Instruções de retirada')}
+        <textarea name="pickupInstructions" defaultValue={pickup?.instructions} rows={2} maxLength={180} required
+          placeholder={text('Ex.: bairro ou ponto de retirada')} />
+      </label>}
+    </fieldset>
+  );
+}
+
+function ListingForm({ location, shop, item, text, countryName, onPublish, onEdit, close }) {
+  const [original] = useState(item);
+  const cities = countries[location.country].cities;
   const [selection, setSelection] = useState(() => ({
-    country: location.country,
-    city: pickupCities.includes(location.city) ? location.city : pickupCities[0],
+    country: original?.country ?? location.country,
+    city: original?.city ?? (cities.includes(location.city) ? location.city : cities[0]),
   }));
   const [photoName, setPhotoName] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -116,36 +134,46 @@ function ListingForm({ location, shop, text, countryName, onPublish, close }) {
     const title = data.get('title').trim();
     const maker = shop?.name ?? data.get('maker')?.trim();
     setError('');
-    if (!title || !maker) {
-      setError('Preencha o título e o nome do ateliê.');
+    if (!title || (!original && !maker)) {
+      setError(original ? 'Confira os dados do anúncio e tente novamente.' : 'Preencha o título e o nome do ateliê.');
       return;
     }
 
     setSubmitting(true);
-    let image;
-    try {
-      image = await preparePhoto(data.get('photo'));
-    } catch {
-      setError('Não foi possível abrir essa foto. Escolha outra imagem.');
-      setSubmitting(false);
-      return;
-    }
-
-    const fulfillment = data.get('fulfillmentMode') === 'made' ? {
+    const mode = original ? fulfillmentFor(original).mode : data.get('fulfillmentMode');
+    const fulfillment = mode === 'made' ? {
       mode: 'made',
       productionDays: Number(data.get('productionDays')),
       personalizationFeeCents: amountInCents(Number(data.get('personalizationFee') ?? 0)),
     } : {mode: 'ready', stock: Number(data.get('stock'))};
+    const pickup = data.has('pickupEnabled') ? {instructions: data.get('pickupInstructions').trim()} : null;
+    const fields = {title, category: data.get('category'), price: Number(data.get('price')), description: data.get('description').trim()};
     try {
-      await onPublish({
-        ...selection, fulfillment,
-        title, maker, image,
-        category: data.get('category'),
-        price: Number(data.get('price')),
-        description: data.get('description').trim(),
-        story: shop?.story ?? data.get('story')?.trim(),
-        handmade: data.has('handmade'),
-      });
+      if (original) {
+        const previous = {...original, description: original.description ?? ''};
+        const changes = Object.fromEntries(Object.entries(fields).filter(([key, value]) => value !== previous[key]));
+        if (pickup?.instructions !== original.pickup?.instructions) changes.pickup = pickup;
+        if (fulfillment.mode === 'ready' && fulfillment.stock !== remainingStock(original)) changes.availableStock = fulfillment.stock;
+        if (fulfillment.mode === 'made') {
+          const before = fulfillmentFor(original);
+          if (fulfillment.productionDays !== before.productionDays) changes.productionDays = fulfillment.productionDays;
+          if (fulfillment.personalizationFeeCents !== before.personalizationFeeCents) changes.personalizationFeeCents = fulfillment.personalizationFeeCents;
+        }
+        if (Object.keys(changes).length) await onEdit(original.id, changes);
+      } else {
+        let image;
+        try {
+          image = await preparePhoto(data.get('photo'));
+        } catch {
+          setError('Não foi possível abrir essa foto. Escolha outra imagem.');
+          setSubmitting(false);
+          return;
+        }
+        await onPublish({
+          ...selection, ...fields, fulfillment, pickup, maker, image,
+          story: shop?.story ?? data.get('story')?.trim(), handmade: data.has('handmade'),
+        });
+      }
       close();
     } catch (failure) {
       setError(serverMessage(failure));
@@ -155,10 +183,10 @@ function ListingForm({ location, shop, text, countryName, onPublish, close }) {
 
   return (
     <>
-      <h2 id="panel-title">{text('Anunciar uma peça')}</h2>
+      <h2 id="panel-title">{text(original ? 'Editar anúncio' : 'Anunciar uma peça')}</h2>
       {shop && <p className="meta">{shop.name}</p>}
       <form className="form" onSubmit={submit}>
-        <label className="photo-field">
+        {!original && <label className="photo-field">
           {text('Foto da peça')}
           <input
             className="photo-input"
@@ -173,28 +201,30 @@ function ListingForm({ location, shop, text, countryName, onPublish, close }) {
             <span>{text('Selecionar foto')}</span>
             {photoName && <span className="photo-filename">{photoName}</span>}
           </span>
-        </label>
-        <label>{text('Título')}<input name="title" maxLength={75} required placeholder={text('Ex.: Bolsa de crochê Areia')} /></label>
+        </label>}
+        <label>{text('Título')}<input name="title" maxLength={75} defaultValue={original?.title} required placeholder={text('Ex.: Bolsa de crochê Areia')} /></label>
         <div className="row">
           <label>{text('Preço em') + ' ' + countries[selection.country].currency}
-            <input name="price" type="number" min="0.01" max="999999" step="0.01" required />
+            <input name="price" type="number" min="0.01" max="999999" step="0.01" defaultValue={original?.price} required />
           </label>
           <label>{text('Categoria')}
-            <select name="category">
+            <select name="category" defaultValue={original?.category}>
               {categories.slice(1).map(choice => <option key={choice} value={choice}>{text(choice)}</option>)}
             </select>
           </label>
         </div>
-        {!shop && <label>{text('Nome do ateliê')}<input name="maker" maxLength={55} required /></label>}
-        <LocationFields selection={selection} onChange={setSelection} text={text} countryName={countryName} selling />
-        <FulfillmentFields currency={countries[selection.country].currency} text={text} />
+        {!original && !shop && <label>{text('Nome do ateliê')}<input name="maker" maxLength={55} required /></label>}
+        {!original && <LocationFields selection={selection} onChange={setSelection} text={text} countryName={countryName} selling />}
+        <FulfillmentFields item={original} currency={countries[selection.country].currency} text={text} />
+        {isPickupLocation(selection) && <PickupFields pickup={original?.pickup} text={text} />}
+        {original ? <label>{text('Descrição da peça')}<textarea name="description" rows={2} maxLength={320} defaultValue={original.description} /></label> :
         <details className="listing-details">
           <summary>{text(shop ? 'Descrição da peça (opcional)' : 'Descrição e história do ateliê (opcional)')}</summary>
           <label>{text('Descrição da peça')}<textarea name="description" rows={2} maxLength={320} /></label>
           {!shop && <label>{text('História do ateliê')}<textarea name="story" rows={3} maxLength={480} /></label>}
-        </details>
-        <label className="check"><input name="handmade" type="checkbox" required />{text('Eu fiz esta peça.')}</label>
-        <button className="primary" type="submit" disabled={submitting}>{text('Publicar no catálogo de demonstração')}</button>
+        </details>}
+        {!original && <label className="check"><input name="handmade" type="checkbox" required />{text('Eu fiz esta peça.')}</label>}
+        <button className="primary" type="submit" disabled={submitting}>{text(original ? 'Salvar alterações' : 'Publicar no catálogo de demonstração')}</button>
         {error && <p role="alert">{text(error)}</p>}
       </form>
     </>
@@ -272,7 +302,7 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
   </>;
 }
 
-export default function Dialogs({ view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, onView, onLocation, onPublish, onAdd, onOrder, onOrders, onFilters, onAuthenticate, onGoogle, account, onSignOut, onSell, onSaveShop }) {
+export default function Dialogs({ view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, onView, onLocation, onPublish, onEdit, onAdd, onOrder, onOrders, onFilters, onAuthenticate, onGoogle, account, onSignOut, onSell, onSaveShop }) {
   const dialogRef = useRef(null);
   const close = () => dialogRef.current.close();
   const isOpen = Boolean(view);
@@ -326,6 +356,9 @@ export default function Dialogs({ view, location, items, purchasable, owned, car
     content = <FilterForm filters={filters} currency={currency} text={text} onApply={onFilters} close={close} />;
   } else if (view?.type === 'sell') {
     content = <ListingForm location={location} shop={account.seller?.shop} text={text} countryName={countryName} onPublish={onPublish} close={close} />;
+  } else if (view?.type === 'edit-listing' && owned.has(view.id)) {
+    const original = account.items.find(piece => piece.id === view.id);
+    content = <ListingForm key={original.id} item={original} location={location} shop={account.seller?.shop} text={text} onEdit={onEdit} close={close} />;
   } else if (view?.type === 'checkout') {
     content = <Checkout lines={cartLines} locale={locale} text={text} countryName={countryName} onOrder={onOrder} guest={view.guest} />;
   } else if (view?.type === 'order-placed') {

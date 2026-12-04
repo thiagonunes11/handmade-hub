@@ -305,7 +305,7 @@ export default function App() {
     try {
       order = await requestApi('/orders', draft);
     } catch (error) {
-      if (error.message === 'stock_unavailable') refreshStock();
+      if (['stock_unavailable', 'checkout_unavailable', 'pickup_unavailable'].includes(error.message)) refreshStock();
       throw error;
     }
     const submitted = new Set(draft.items.map(line => line.id));
@@ -317,11 +317,33 @@ export default function App() {
     refreshStock();
   }
 
-  async function shipOrder(id) {
+  async function completeOrderItem(id, method) {
     try {
-      const {orders} = await requestApi('/seller/order-items/' + id + '/ship', {});
+      const action = method === 'pickup' ? 'pickup' : 'ship';
+      const {orders} = await requestApi('/seller/order-items/' + id + '/' + action, {});
       serverRevision.current += 1;
       setAccount(current => ({...current, orders}));
+    } catch (error) {
+      setNotice(serverMessage(error));
+    }
+  }
+
+  async function editListing(id, changes) {
+    const item = await requestApi('/seller/listings/' + id, changes, undefined, 'PATCH');
+    serverRevision.current += 1;
+    setAccount(current => ({...current, items: current.items.map(previous => previous.id === item.id ? item : previous)}));
+    setPublished(current => {
+      const catalog = current ?? seed;
+      if (item.paused) return catalog.filter(previous => previous.id !== item.id);
+      return catalog.some(previous => previous.id === item.id)
+        ? catalog.map(previous => previous.id === item.id ? item : previous)
+        : [item, ...catalog];
+    });
+  }
+
+  async function setListingPaused(item) {
+    try {
+      await editListing(item.id, {paused: !item.paused});
     } catch (error) {
       setNotice(serverMessage(error));
     }
@@ -388,7 +410,8 @@ export default function App() {
           <SellerDashboard
             items={sellerItems} orders={account.orders} seller={account.seller} locale={locale} text={text}
             onList={() => setView({type: 'sell'})} onItem={id => setView({type: 'seller-product', id})}
-            onShop={() => changeRole('buyer')} onSignOut={signOut} onShip={shipOrder}
+            onShop={() => changeRole('buyer')} onSignOut={signOut} onComplete={completeOrderItem}
+            onEdit={id => setView({type: 'edit-listing', id})} onPause={setListingPaused}
             onSetup={() => setView({type: 'shop-setup'})} countryName={countryName}
           />
         )}
@@ -449,7 +472,7 @@ export default function App() {
         view={view} location={isSeller ? sellerLocation : location} items={isSeller ? sellerItems : items}
         purchasable={purchasable} owned={owned} cartLines={cartLines}
         locale={locale} text={text} countryName={countryName} filters={filters} currency={currency}
-        onView={setView} onLocation={changeLocation} onPublish={publish} onAdd={addToCart}
+        onView={setView} onLocation={changeLocation} onPublish={publish} onEdit={editListing} onAdd={addToCart}
         onOrder={placeOrder} onOrders={() => showCatalog('orders')}
         onFilters={setFilters} onAuthenticate={authenticate} onGoogle={authenticateGoogle} account={account}
         onSignOut={signOut} onSell={openSelling} onSaveShop={saveShop}

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { countries } from '../src/catalog.js';
-import { fulfillmentFor, shippingCents, unitCents } from '../src/commerce.js';
+import { fulfillmentFor, pickupInstructionsFor, shippingCents, unitCents } from '../src/commerce.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const tokenPattern = /^[a-f0-9]{64}$/i;
@@ -15,13 +15,18 @@ function readDraft(body) {
       typeof body.token !== 'string' || !tokenPattern.test(body.token) ||
       !Object.hasOwn(countries, body.country) || !Array.isArray(body.items) ||
       !body.items.length || body.items.length > 30) return null;
-  const address = {
+  const {deliveryMethod = 'delivery'} = body;
+  if (deliveryMethod !== 'delivery' && deliveryMethod !== 'pickup') return null;
+  const contact = deliveryMethod === 'pickup' ? {
+    name: validatedText(body.pickupContact?.name, 90),
+    phone: validatedText(body.pickupContact?.phone, 30),
+  } : {
     name: validatedText(body.address?.name, 90),
     street: validatedText(body.address?.street, 180),
     city: validatedText(body.address?.city, 90),
     postalCode: validatedText(body.address?.postalCode, 20),
   };
-  if (Object.values(address).some(value => !value)) return null;
+  if (Object.values(contact).some(value => !value)) return null;
   const seen = new Set();
   const items = [];
   for (const line of body.items) {
@@ -31,7 +36,14 @@ function readDraft(body) {
     seen.add(line.id);
     items.push({id: line.id, quantity: line.quantity, personalization: line.personalization.trim()});
   }
-  return {id: body.id, token: hash(body.token), country: body.country, address, items};
+  return {
+    id: body.id, token: hash(body.token), country: body.country, deliveryMethod, items,
+    ...(deliveryMethod === 'pickup' ? {pickupContact: contact} : {address: contact}),
+  };
+}
+
+function lineStatus(line, method) {
+  return method === 'pickup' ? {pickupCompleted: Boolean(line.shipped)} : {shipped: Boolean(line.shipped)};
 }
 
 export function createOrders(db, demoCatalog) {
@@ -40,9 +52,10 @@ export function createOrders(db, demoCatalog) {
 
   async function summary(row, client = db) {
     const lines = await client.all('SELECT payload, shipped FROM handmade.order_lines WHERE order_id = $1', [row.id]);
+    const {deliveryMethod = 'delivery', ...order} = JSON.parse(row.payload);
     return {
-      ...JSON.parse(row.payload), id: row.id,
-      items: lines.map(line => ({...JSON.parse(line.payload), shipped: Boolean(line.shipped)})),
+      ...order, id: row.id, deliveryMethod,
+      items: lines.map(line => ({...JSON.parse(line.payload), ...lineStatus(line, deliveryMethod)})),
     };
   }
 
@@ -61,8 +74,10 @@ export function createOrders(db, demoCatalog) {
         const row = await tx.one('SELECT id, seller_id, payload FROM handmade.listings WHERE id = $1', [requested.id]);
         const item = row ? {...JSON.parse(row.payload), id: row.id} : await demoCatalog.find(tx, requested.id);
         const seller = row?.seller_id ?? null;
-        if (!item || item.country !== draft.country) return {error: 'checkout_unavailable', status: 409};
+        if (!item || item.paused || item.country !== draft.country) return {error: 'checkout_unavailable', status: 409};
         if (seller && seller === sellerId) return {error: 'own_listing', status: 409};
+        const pickupInstructions = draft.deliveryMethod === 'pickup' && seller ? pickupInstructionsFor(item) : '';
+        if (draft.deliveryMethod === 'pickup' && !pickupInstructions) return {error: 'pickup_unavailable', status: 409};
         const delivery = fulfillmentFor(item);
         if (delivery.mode === 'ready') {
           const sold = await tx.one('SELECT COALESCE(SUM(quantity), 0) AS count FROM handmade.order_lines WHERE listing_id = $1', [item.id]);
@@ -83,15 +98,18 @@ export function createOrders(db, demoCatalog) {
             personalization: requested.personalization,
             mode: delivery.mode,
             productionDays: delivery.productionDays ?? 0,
+            ...(pickupInstructions && {pickupInstructions}),
           },
         });
       }
       const subtotalCents = lines.reduce((total, line) => total + line.data.quantity * line.data.unitCents, 0);
       const created = Date.now();
-      const shipping = shippingCents[draft.country];
+      const pickup = draft.deliveryMethod === 'pickup';
+      const shipping = pickup ? 0 : shippingCents[draft.country];
       const payload = {
         created, country: draft.country, currency: countries[draft.country].currency,
-        address: draft.address, subtotalCents, shippingCents: shipping, totalCents: subtotalCents + shipping,
+        deliveryMethod: draft.deliveryMethod, subtotalCents, shippingCents: shipping, totalCents: subtotalCents + shipping,
+        ...(pickup ? {pickupContact: draft.pickupContact} : {address: draft.address}),
       };
       const order = {id: draft.id, token: draft.token, payload: JSON.stringify(payload)};
       await tx.run('INSERT INTO handmade.orders (id, token, payload, created) VALUES ($1, $2, $3, $4)', [order.id, order.token, order.payload, created]);
@@ -108,6 +126,38 @@ export function createOrders(db, demoCatalog) {
     });
   }
 
+  async function forSeller(sellerId) {
+    const lines = await db.all(
+      'SELECT li.id, li.order_id, li.payload, li.shipped, o.payload AS order_payload FROM handmade.order_lines AS li ' +
+      'JOIN handmade.orders AS o ON o.id = li.order_id WHERE li.seller_id = $1 ORDER BY o.created DESC',
+      [sellerId],
+    );
+    return lines.map(row => {
+      const {address, country, currency, created, deliveryMethod = 'delivery', pickupContact} = JSON.parse(row.order_payload);
+      return {
+        ...JSON.parse(row.payload), id: row.id, orderId: row.order_id, ...lineStatus(row, deliveryMethod),
+        delivery: {method: deliveryMethod, address, pickupContact, country, currency, created},
+      };
+    });
+  }
+
+  function completeFor(method) {
+    return async (request, response) => {
+      if (!request.seller) return response.status(401).json({error: 'seller_login_required'});
+      const params = [request.params.id, request.seller.id];
+      const row = await db.one(
+        'SELECT o.payload FROM handmade.order_lines AS li JOIN handmade.orders AS o ON o.id = li.order_id ' +
+        'WHERE li.id = $1 AND li.seller_id = $2', params,
+      );
+      if (!row) return response.status(404).json({error: 'order_unavailable'});
+      const {deliveryMethod = 'delivery'} = JSON.parse(row.payload);
+      if (deliveryMethod !== method) return response.status(409).json({error: 'order_method_mismatch'});
+
+      await db.run('UPDATE handmade.order_lines SET shipped = 1 WHERE id = $1 AND seller_id = $2', params);
+      return response.json({orders: await forSeller(request.seller.id)});
+    };
+  }
+
   return {
     async withAvailability(items) {
       const sold = await db.all('SELECT listing_id, SUM(quantity) AS count FROM handmade.order_lines GROUP BY listing_id');
@@ -119,20 +169,7 @@ export function createOrders(db, demoCatalog) {
           : null};
       });
     },
-    async forSeller(sellerId) {
-      const lines = await db.all(
-        'SELECT li.id, li.order_id, li.payload, li.shipped, o.payload AS order_payload FROM handmade.order_lines AS li ' +
-        'JOIN handmade.orders AS o ON o.id = li.order_id WHERE li.seller_id = $1 ORDER BY o.created DESC',
-        [sellerId],
-      );
-      return lines.map(row => {
-        const {address, country, currency, created} = JSON.parse(row.order_payload);
-        return {
-          ...JSON.parse(row.payload), id: row.id, orderId: row.order_id, shipped: Boolean(row.shipped),
-          delivery: {address, country, currency, created},
-        };
-      });
-    },
+    forSeller,
     mount(app) {
       app.post('/orders', async (request, response) => {
         const draft = readDraft(request.body);
@@ -160,14 +197,8 @@ export function createOrders(db, demoCatalog) {
         if (!allowed) return response.status(404).json({error: 'order_unavailable'});
         response.json(await summary(row));
       });
-      app.post('/seller/order-items/:id/ship', async (request, response) => {
-        if (!request.seller) return response.status(401).json({error: 'seller_login_required'});
-        const updated = await db.run('UPDATE handmade.order_lines SET shipped = 1 WHERE id = $1 AND seller_id = $2', [request.params.id, request.seller.id]);
-        if (!updated) {
-          return response.status(404).json({error: 'order_unavailable'});
-        }
-        response.json({orders: await this.forSeller(request.seller.id)});
-      });
+      app.post('/seller/order-items/:id/ship', completeFor('delivery'));
+      app.post('/seller/order-items/:id/pickup', completeFor('pickup'));
     },
   };
 }

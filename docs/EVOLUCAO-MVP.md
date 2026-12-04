@@ -31,6 +31,12 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 | Sessões, pedidos e cadastro precisavam usar a identidade do Firebase | Contas novas usam Firebase quando configurado. A API converte uma identidade Firebase validada em sessão do app e conserva as contas existentes com senha local. Supabase continua responsável por lojas e pedidos. |
 | O domínio da Vercel ainda não estava autorizado no Firebase | O domínio público da Vercel foi incluído na lista de domínios autorizados do Firebase. A abertura da tela real do Google foi verificada no site publicado. |
 
+## Piloto em João Pessoa
+
+- O painel edita título, preço na moeda original, categoria, descrição e, em peças sob encomenda, prazo e taxa de personalização. A reposição define o estoque disponível somando as unidades já vendidas ao novo saldo desejado, na mesma transação e com o mesmo lock usado pelo checkout. A pausa conserva o anúncio no painel e o retira do catálogo e da compra até a reativação.
+- A retirada combinada é habilitada por anúncio de João Pessoa, com instruções breves. O checkout oferece a opção quando todos os itens permitem retirada. Nesse caso, coleta nome e telefone, calcula frete zero no servidor e conserva as instruções de cada peça no pedido. A conclusão de cada retirada é registrada pelo vendedor responsável e aparece no histórico do comprador.
+- A API exige sessão e propriedade para alterar anúncios e pedidos recebidos. A verificação de origem cobre `POST`, `PATCH`, `PUT` e `DELETE`. Os novos campos usam os dados existentes, com anúncios legados ativos e sem retirada e pedidos legados tratados como entrega.
+
 ## Infraestrutura e publicação
 
 | Problema ou necessidade | Solução aplicada |
@@ -47,6 +53,9 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 
 - Os fluxos de compra com conta e como visitante, histórico em outra sessão, privacidade dos pedidos, abertura de loja, primeiro anúncio, estoque e envio foram exercitados no navegador com bancos isolados.
 - A página de conta do desktop foi exercitada em português, inglês e espanhol. O teste percorreu cadastro, pedidos, acesso à abertura de loja, saída, atualização da página e histórico do navegador. O botão Conta no celular manteve o fluxo existente.
+- O build e a prévia local do piloto foram executados com Node.js 24 e SQLite isolado. No navegador, foram verificados o login do vendedor, a publicação, a edição após recarregar, o estoque `1 → 0 → 3 → 1`, a pausa e a reativação, a retirada de visitante em 390 px, a conclusão no painel e o envio tradicional. O painel e a edição foram conferidos em português, inglês e espanhol. As chamadas à API verificaram pedidos de conta, rejeição de retirada em item inelegível, preservação das instruções já registradas, prazo e taxa de personalização, propriedade do anúncio e bloqueio de origem cruzada nos quatro métodos de escrita.
+- Na verificação independente do piloto, o mesmo roteiro HTTP passou em SQLite isolado e PostgreSQL nativo local, pelo adaptador `HANDMADE_BACKEND=supabase` com Storage simulado em loopback. Registros legados inseridos nos dois bancos conservaram o saldo de estoque, a consulta do pedido e o fluxo de envio. Duas compras simultâneas da última unidade retornaram `201` e `409`, e uma edição simultânea preservou a baixa. O roteiro confirmou também a persistência do prazo e da taxa de personalização editados.
+- A prévia do Vite foi testada de forma independente no Edge em desktop de 1440 px e no iframe de 390 px de `?view=mobile`. A cobertura em português, inglês e espanhol incluiu painel, edição, pausa, reativação, checkout e status da retirada. O roteiro confirmou frete zero e checkout sem rua ou CEP em retirada, rejeição de itens inelegíveis, recuperação de pedidos de visitante e de conta, conclusão pelo vendedor e entrega tradicional com frete simulado. Essa validação do piloto foi local.
 - Em produção, foram verificados o frontend, o catálogo conectado ao Supabase, a proteção de pedidos e a entrada de login com Firebase. A verificação do Google foi até a tela de seleção da conta. A autorização com uma conta Google real fica pendente de um teste de ponta a ponta com um usuário de teste.
 - Pagamento, frete e conversão cambial são simulados. O cadastro de loja dispensa documentos e dados bancários. A publicação de anúncios e os pedidos do MVP não envolvem cobranças reais.
 

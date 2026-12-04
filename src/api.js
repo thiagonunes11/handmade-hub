@@ -1,6 +1,6 @@
-export async function requestApi(path, body, signal) {
+export async function requestApi(path, body, signal, method = 'POST') {
   const response = await fetch('/api' + path, body === undefined ? {signal} : {
-    method: 'POST',
+    method,
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(body),
     signal,
@@ -34,14 +34,17 @@ export function serverMessage(error) {
     try_later: 'Muitas tentativas. Aguarde um minuto e tente novamente.',
     seller_login_required: 'Sua sessão expirou. Entre como vendedor novamente.',
     invalid_listing: 'Confira os dados do anúncio e tente novamente.',
+    listing_unavailable: 'Não foi possível encontrar este anúncio.',
     image_too_large: 'A foto é muito grande. Escolha uma menor.',
     photo_upload_failed: 'Não foi possível salvar a foto. Tente novamente.',
     own_listing: 'Este anúncio pertence à sua conta de vendedor.',
-    invalid_checkout: 'Confira os itens e o endereço de entrega.',
+    invalid_checkout: 'Confira os itens e os dados de recebimento.',
     checkout_unavailable: 'Alguns itens já não estão disponíveis para compra.',
     stock_unavailable: 'O estoque mudou. Revise as quantidades do carrinho.',
     personalization_unavailable: 'A personalização não está disponível para uma das peças.',
+    pickup_unavailable: 'A retirada local não está disponível para todos os itens do carrinho.',
     order_unavailable: 'Não foi possível encontrar este pedido.',
+    order_method_mismatch: 'Esta ação não corresponde à forma de recebimento do pedido.',
   };
   return messages[error.message] ?? 'Não foi possível conectar ao servidor. Tente novamente.';
 }

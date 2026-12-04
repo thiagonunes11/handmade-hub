@@ -1,5 +1,14 @@
 export const shippingCents = {BR: 1290, PT: 490, MX: 6900, US: 690, CA: 890};
 
+export function isPickupLocation({country, city}) {
+  return country === 'BR' && city === 'João Pessoa';
+}
+
+export function pickupInstructionsFor(item) {
+  if (!item || item.paused || !isPickupLocation(item)) return '';
+  return item.pickup?.instructions ?? '';
+}
+
 export function amountInCents(price) {
   return Math.round(price * 100);
 }
