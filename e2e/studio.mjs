@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import express from 'express';
+import { chromium } from 'playwright';
+import { createApi } from '../server/api.js';
+
+let directory, api, server, browser, origin;
+const studio = '/?view=studio&studio=maker-BR-Trama%20Carioca';
+
+before(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'handmade-studio-'));
+  api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: join(directory, 'test.sqlite')});
+  server = express().use('/api', api.app).use(express.static('dist')).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  origin = 'http://127.0.0.1:' + server.address().port;
+  browser = await chromium.launch();
+  const order = await fetch(origin + '/api/orders', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      id: randomUUID(), token: randomBytes(32).toString('hex'), country: 'BR',
+      address: {name: 'Visitante', street: 'Rua Um, 2', city: 'Rio de Janeiro', postalCode: '20000-000'},
+      items: [{id: '2', quantity: 1, personalization: ''}],
+    }),
+  });
+  assert.equal(order.status, 201);
+});
+
+after(async () => {
+  await browser?.close();
+  await server?.[Symbol.asyncDispose]();
+  await api?.close();
+  if (directory) await rm(directory, {recursive: true, force: true});
+});
+
+async function openPage(t, locale, width) {
+  const page = await browser.newPage({baseURL: origin, locale, viewport: {width, height: 850}});
+  t.after(() => page.context().close());
+  page.setDefaultTimeout(8000);
+  return page;
+}
+
+for (const width of [390, 1440]) {
+  for (const [locale, sold, add, link] of [
+    ['pt-BR', 'Esgotado', 'Adicionar ao carrinho', 'Ver ateliê'],
+    ['en', 'Sold out', 'Add to cart', 'View studio'],
+    ['es', 'Agotado', 'Añadir al carrito', 'Ver taller'],
+  ]) {
+    test('vitrine, estoque, salvos e carrinho em ' + locale + ' a ' + width + ' px', async t => {
+      const page = await openPage(t, locale, width);
+      await page.goto('/');
+      const ipanema = page.locator('article').filter({hasText: 'Ipanema'});
+      const arpoador = page.locator('.item-open').filter({hasText: 'Arpoador'});
+      await arpoador.waitFor();
+      await ipanema.waitFor({state: 'detached'});
+      await arpoador.click();
+      await page.getByRole('link', {name: link}).click();
+      assert.equal(page.url(), origin + studio);
+      await page.goBack();
+      await page.goForward();
+      await page.reload();
+      await ipanema.getByText(sold, {exact: true}).waitFor();
+      await ipanema.locator('.heart').click();
+      await ipanema.locator('.item-open').click();
+      await page.locator('dialog').getByText(sold, {exact: true}).waitFor();
+      assert.equal(await page.getByRole('button', {name: add}).count(), 0);
+      assert.equal(await page.getByRole('link', {name: link}).count(), 0);
+      await page.keyboard.press('Escape');
+      await arpoador.click();
+      assert.equal(await page.getByRole('link', {name: link}).count(), 0);
+      await page.getByRole('button', {name: add}).click();
+      await page.goto('/?view=cart');
+      await page.locator('.commerce-card').filter({hasText: 'Arpoador'}).waitFor();
+      await page.goto('/?view=saved');
+      await ipanema.getByText(sold, {exact: true}).waitFor();
+      await page.goto('/?view=studio&studio=invalid');
+      await page.locator('.studio-profile h1').waitFor();
+      await page.locator('.studio-profile a').click();
+      await page.getByRole('searchbox').waitFor();
+    });
+  }
+}
+
+test('publicação e edição de avaliação atualizam o total e a média em outra sessão', async t => {
+  const guest = await openPage(t, 'pt-BR', 390);
+  await guest.clock.install();
+  await guest.goto(studio);
+  const badge = guest.locator('.studio-rating');
+  await badge.filter({hasText: '(0)'}).waitFor();
+  const author = await openPage(t, 'pt-BR', 1440);
+  await author.goto(studio);
+  await author.locator('.studio-rating').click();
+  await author.getByRole('button', {name: 'Entrar para avaliar'}).click();
+  await author.getByRole('button', {name: 'Criar conta'}).click();
+  await author.getByLabel('E-mail').fill('compradora@example.test');
+  await author.getByLabel('Senha', {exact: true}).fill(randomUUID());
+  await author.getByRole('button', {name: 'Criar conta'}).click();
+  await author.getByRole('radio', {name: '4,5 / 5', exact: true}).check();
+  await author.getByLabel('Nome público').fill('Compradora');
+  await author.getByLabel('Comentário (opcional)').fill('Gostei da trama.');
+  await author.getByRole('button', {name: 'Salvar avaliação'}).click();
+  await author.locator('.studio-reviews li').getByText('Gostei da trama.').waitFor();
+  await guest.clock.fastForward(31000);
+  await badge.filter({hasText: '★ 4,5 (1)'}).waitFor();
+  await author.getByRole('radio', {name: '5 / 5', exact: true}).check();
+  await author.getByLabel('Comentário (opcional)').fill('Avaliação editada');
+  await author.getByRole('button', {name: 'Salvar avaliação'}).click();
+  await author.locator('.studio-reviews li').getByText('Avaliação editada').waitFor();
+  await badge.click();
+  await guest.locator('.studio-reviews li').getByText('Avaliação editada').waitFor();
+  assert.equal(await guest.locator('.studio-reviews li').count(), 1);
+  await guest.keyboard.press('Escape');
+  await badge.filter({hasText: '★ 5 (1)'}).waitFor();
+});
+
+test('link da loja mantém perfil e avaliações após renomear e separa o ateliê demo homônimo', async t => {
+  const page = await openPage(t, 'pt-BR', 390);
+  const request = page.request;
+  const shop = {name: 'Trama Carioca', country: 'BR', city: 'João Pessoa', story: 'Nossa história', handmade: true};
+  const account = await request.post('/api/account/register', {data: {email: 'atelier@example.test', password: randomUUID()}});
+  assert.equal(account.status(), 200);
+  assert.equal((await request.post('/api/account/sell', {data: shop})).status(), 200);
+  const response = await request.post('/api/listings', {data: {
+    ...shop, title: 'Peça da loja cadastrada', description: '', price: 18, category: 'Crochê',
+    image: 'data:image/png;base64,iVBORw0KGgo=', fulfillment: {mode: 'ready', stock: 1},
+  }});
+  assert.equal(response.status(), 201);
+  const item = await response.json();
+  const review = await request.put('/api/listings/' + item.id + '/studio-reviews', {data: {
+    stars: 3, author: 'Conta de teste', comment: 'Avaliação da loja cadastrada',
+  }});
+  assert.equal(review.status(), 200);
+  const guest = await openPage(t, 'pt-BR', 390);
+  await guest.goto('/');
+  await guest.locator('.item-open').filter({hasText: item.title}).click();
+  await guest.getByRole('link', {name: 'Ver ateliê'}).click();
+  const share = guest.url();
+  assert(share.includes('shop-' + item.shopId));
+  await guest.locator('.studio-rating').filter({hasText: '★ 3 (1)'}).waitFor();
+  assert.equal(await guest.locator('.item-open').count(), 1);
+  assert.equal((await request.post('/api/account/sell', {data: {...shop, name: 'Loja renomeada', story: 'Nova história'}})).status(), 200);
+  await guest.goto(share);
+  await guest.getByRole('heading', {name: 'Loja renomeada'}).waitFor();
+  await guest.getByText('Nova história').waitFor();
+  await guest.locator('.studio-rating').click();
+  await guest.getByText('Avaliação da loja cadastrada').waitFor();
+  await guest.goto(studio);
+  await guest.getByRole('heading', {name: 'Trama Carioca'}).waitFor();
+  assert.equal(await guest.locator('.item-open').filter({hasText: item.title}).count(), 0);
+});

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import StudioReviews from './StudioReviews.jsx';
 import AccountPage from './AccountPage.jsx';
 import Catalog from './Catalog.jsx';
 import Dialogs from './Dialogs.jsx';
@@ -6,7 +7,7 @@ import SellerDashboard from './SellerDashboard.jsx';
 import { requestApi, serverMessage } from './api.js';
 import { BuyerOrders, Cart } from './Commerce.jsx';
 import { remainingStock } from './commerce.js';
-import { countries, displayCurrencies, displayPrice, itemCopy, locales, seed } from './catalog.js';
+import { countries, displayCurrencies, displayPrice, itemCopy, locales, seed, studioKey } from './catalog.js';
 import { translate } from './i18n.js';
 import { detectDeviceLanguage, loadDemo, saveDemo } from './storage.js';
 
@@ -16,7 +17,7 @@ const buyerTabs = [
   {id: 'cart', label: 'Carrinho', icon: '▱'},
 ];
 
-const buyerPages = new Set(['saved', 'cart', 'orders', 'account']);
+const buyerPages = new Set(['saved', 'cart', 'orders', 'account', 'studio']);
 
 function buyerPageFromUrl() {
   const page = new URLSearchParams(window.location.search).get('view');
@@ -135,9 +136,12 @@ export default function App() {
   const cartLines = demo.cart.map(line => ({...line, item: items.find(item => item.id === line.id && !item.legacy)}));
   const cartCount = demo.cart.reduce((total, line) => total + line.quantity, 0);
   const needle = normalize(query.trim());
+  const studio = buyerView === 'studio';
+  const key = studio && new URLSearchParams(window.location.search).get('studio');
   const visibleItems = items.filter(item => {
+    if (studio) return studioKey(item) === key;
     if (buyerView === 'saved') return demo.favorites.includes(item.id);
-    if (!exploring) return false;
+    if (!exploring || remainingStock(item) === 0) return false;
     return item.country === country &&
       (!city || item.city === city) &&
       (category === 'Todas' || item.category === category) &&
@@ -145,6 +149,8 @@ export default function App() {
       (filters.max === '' || displayPrice(item, currency) <= Number(filters.max)) &&
       normalize([item.title, item.maker, text(item.category), item.city].join(' ')).includes(needle);
   });
+  const publicItem = studio && visibleItems.find(item => !item.legacy);
+  const profile = studio && (publicItem || visibleItems[0]);
   if (exploring && filters.order !== 'default') {
     visibleItems.sort((first, second) => filters.order === 'low'
       ? first.price - second.price
@@ -172,6 +178,7 @@ export default function App() {
 
   function navigateBuyer(next) {
     const url = new URL(window.location.href);
+    url.searchParams.delete('studio');
     if (buyerPages.has(next)) url.searchParams.set('view', next);
     else url.searchParams.delete('view');
     if (next !== buyerView) {
@@ -231,6 +238,7 @@ export default function App() {
   function finishSignIn(session, intent) {
     serverRevision.current += 1;
     setAccount(session);
+    if (intent === 'review') return;
     if (intent === 'seller') {
       if (session.seller) changeRole('seller');
       else setView({type: 'shop-setup'});
@@ -445,7 +453,23 @@ export default function App() {
           key={account.user?.id ?? 'guest'} user={account.user} references={demo.orders} locale={locale} text={text}
           onSignIn={() => setView({type: 'login', intent: 'orders'})}
         />}
-        {!isSeller && (exploring || buyerView === 'saved') && <Catalog
+        {studio && <section className="studio-profile">
+          <a href="./" onClick={event => {
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            showCatalog('explore');
+          }}>{text('Voltar ao catálogo')}</a>
+          {profile ? <>
+            <div className="studio-heading">
+              <h1>{profile.maker}</h1>
+              {publicItem && <StudioReviews key={key} item={publicItem}
+                user={account.user} locale={locale} text={text} onAuthenticate={authenticate} onGoogle={authenticateGoogle} />}
+            </div>
+            <p className="meta">{profile.shopCity ?? profile.city} · {countryName(profile.shopCountry ?? profile.country)}</p>
+            {profile.story && <><h2>{text('Sobre o ateliê')}</h2><p className="studio-story">{profile.story}</p></>}
+          </> : <h1>{text(!accountReady ? 'Carregando ateliê…' : !published && key ? 'Não foi possível conectar ao servidor. Tente novamente.' : 'Ateliê não encontrado.')}</h1>}
+        </section>}
+        {!isSeller && (exploring || buyerView === 'saved' || profile) && <Catalog
           items={visibleItems} locale={locale} text={text} currency={currency} converted={converted}
           query={query} category={category} buyerView={buyerView} favorites={demo.favorites}
           onSearch={setQuery} onCategory={setCategory}
@@ -468,7 +492,7 @@ export default function App() {
         </button>
       </nav>}
 
-      <Dialogs
+      <Dialogs showStudioLink={!studio}
         view={view} location={isSeller ? sellerLocation : location} items={isSeller ? sellerItems : items}
         purchasable={purchasable} owned={owned} cartLines={cartLines}
         locale={locale} text={text} countryName={countryName} filters={filters} currency={currency}
