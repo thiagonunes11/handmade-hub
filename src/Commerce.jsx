@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { countries } from './catalog.js';
 import { formatAmount, fulfillmentFor, fulfillmentLabel, remainingStock, shippingCents, unitCents } from './commerce.js';
-import { getOrder, serverMessage } from './api.js';
+import { getOrder, requestApi, serverMessage } from './api.js';
 
 export function ProductionTime({ days, text }) {
   return <>{days} {text(days === 1 ? 'dia útil de produção' : 'dias úteis de produção')}</>;
@@ -140,7 +140,7 @@ function newCheckout() {
   };
 }
 
-export function Checkout({ lines, locale, text, countryName, onOrder }) {
+export function Checkout({ lines, locale, text, countryName, onOrder, guest }) {
   const [reference] = useState(newCheckout);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -154,7 +154,7 @@ export function Checkout({ lines, locale, text, countryName, onOrder }) {
     setError('');
     try {
       await onOrder({
-        ...reference, country, address,
+        ...reference, country, address, guest,
         items: lines.map(({id, quantity, personalization}) => ({id, quantity, personalization})),
       });
     } catch (failure) {
@@ -166,6 +166,7 @@ export function Checkout({ lines, locale, text, countryName, onOrder }) {
   return (
     <>
       <h2 id="panel-title">{text('Finalizar pedido')}</h2>
+      {guest && <p className="meta">{text('Você está comprando como visitante.')}</p>}
       <form className="form" onSubmit={submit}>
         <fieldset className="commerce-fields">
           <legend>{text('Endereço de entrega')} · {countryName(country)}</legend>
@@ -183,25 +184,39 @@ export function Checkout({ lines, locale, text, countryName, onOrder }) {
   );
 }
 
-export function BuyerOrders({ references, locale, text }) {
-  const [orders, setOrders] = useState(null);
+export function BuyerOrders({ user, references, locale, text, onSignIn }) {
+  const [history, setHistory] = useState(null);
   useEffect(() => {
-    if (!references.length) return;
     const controller = new AbortController();
-    Promise.allSettled(references.map(reference => getOrder(reference, controller.signal))).then(results => {
-      if (!controller.signal.aborted) setOrders(results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []));
+    const {signal} = controller;
+    const accountOrders = user ? requestApi('/orders', undefined, signal) : Promise.resolve([]);
+    const guestOrders = Promise.allSettled(references.map(reference => getOrder(reference, signal)));
+
+    Promise.allSettled([accountOrders, guestOrders]).then(([account, guest]) => {
+      if (signal.aborted) return;
+      const signedInOrders = account.status === 'fulfilled' ? account.value : [];
+      const localOrders = guest.status === 'fulfilled'
+        ? guest.value.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
+        : [];
+      const orders = [...new Map([...localOrders, ...signedInOrders].map(order => [order.id, order])).values()];
+      orders.sort((first, second) => second.created - first.created);
+      setHistory({orders, failed: account.status === 'rejected' || localOrders.length < references.length});
     });
     return () => controller.abort();
-  }, [references]);
+  }, [user, references]);
 
   return (
     <section className="commerce-page" aria-labelledby="catalogo">
       <h1 id="catalogo">{text('Meus pedidos')}</h1>
-      {!references.length && <p className="seller-empty">{text('Você ainda não fez nenhum pedido.')}</p>}
-      {!!references.length && orders === null && <p role="status">{text('Carregando pedidos…')}</p>}
-      {orders && orders.length < references.length && <p className="meta">{text('Alguns pedidos não puderam ser carregados.')}</p>}
+      {!user && <div className="account-actions">
+        <p>{text('Entre para ver os pedidos salvos na sua conta.')}</p>
+        <button type="button" className="secondary" onClick={onSignIn}>{text('Entrar ou criar conta')}</button>
+      </div>}
+      {history === null && <p role="status">{text('Carregando pedidos…')}</p>}
+      {history?.failed && <p role="alert">{text('Alguns pedidos não puderam ser carregados.')}</p>}
+      {history && !history.failed && !history.orders.length && <p className="seller-empty">{text('Você ainda não fez nenhum pedido.')}</p>}
       <div className="order-list">
-        {orders?.map(order => (
+        {history?.orders.map(order => (
           <article key={order.id} className="commerce-card">
             <h2>{text('Pedido')} #{order.id.slice(0, 8).toUpperCase()}</h2>
             <p className="meta">{new Intl.DateTimeFormat(locale, {dateStyle: 'medium'}).format(order.created)}</p>

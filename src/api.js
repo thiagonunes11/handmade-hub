@@ -23,7 +23,12 @@ export function serverMessage(error) {
   const messages = {
     invalid_signup: 'Use um e-mail válido e uma senha com pelo menos 8 caracteres.',
     invalid_login: 'E-mail ou senha incorretos.',
-    email_exists: 'Já existe uma conta de vendedor para esse e-mail.',
+    email_exists: 'Já existe uma conta para esse e-mail.',
+    account_login_required: 'Entre na sua conta para continuar.',
+    invalid_shop: 'Confira o nome e a localização da loja.',
+    shop_name_taken: 'Esse nome de loja já está em uso. Escolha outro.',
+    seller_terms_required: 'Confirme que você vende peças feitas por você.',
+    auth_unavailable: 'O acesso à conta está indisponível. Tente novamente.',
     try_later: 'Muitas tentativas. Aguarde um minuto e tente novamente.',
     seller_login_required: 'Sua sessão expirou. Entre como vendedor novamente.',
     invalid_listing: 'Confira os dados do anúncio e tente novamente.',

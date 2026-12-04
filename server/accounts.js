@@ -1,0 +1,161 @@
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
+import { firebaseIdentity } from './firebase.js';
+import { countries } from '../src/catalog.js';
+
+const deriveKey = promisify(scrypt);
+const sessionAge = 7 * 24 * 60 * 60 * 1000;
+const minute = 60_000;
+const cookieName = 'handmade_seller'; // Preserve sessions created by previous versions.
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const tokenHash = token => createHash('sha256').update(token).digest('hex');
+const accounts = 'SELECT s.id, s.email, s.salt, s.hash, p.firebase_uid, COALESCE(p.can_sell, 1) AS can_sell ' +
+  'FROM handmade.sellers AS s LEFT JOIN handmade.account_profiles AS p ON p.account_id = s.id';
+
+function sessionToken(request) {
+  const pair = request.headers.cookie?.split(';').map(value => value.trim()).find(value => value.startsWith(cookieName + '='));
+  const token = pair?.slice(cookieName.length + 1);
+  return token && /^[a-f0-9]{64}$/.test(token) ? token : null;
+}
+
+export function mountAccounts(app, db, firebaseKey, sellerDetails) {
+  const attempts = new Map();
+  const cookieOptions = request => ({httpOnly: true, sameSite: 'strict', path: '/api', secure: request.secure});
+
+  async function session(account) {
+    const user = account ? {id: account.id, email: account.email} : null;
+    if (!account?.can_sell) return {user, seller: null, items: [], orders: []};
+    const {shop, ...details} = await sellerDetails(account);
+    return {user, seller: {email: account.email, shop}, ...details};
+  }
+
+  app.use(async (request, response, next) => {
+    const token = sessionToken(request);
+    if (token) {
+      request.account = await db.one(
+        accounts + ' JOIN handmade.sessions AS t ON t.seller_id = s.id WHERE t.token = $1 AND t.expires > $2',
+        [tokenHash(token), Date.now()],
+      );
+      if (request.account?.can_sell) request.seller = request.account;
+    }
+    next();
+  });
+
+  function limitAuthentication(request, response, next) {
+    const now = Date.now();
+    for (const [address, previous] of attempts) {
+      if (previous.until <= now) attempts.delete(address);
+    }
+    const window = attempts.get(request.ip) ?? {count: 0, until: now + minute};
+    if (window.count >= 12) return response.status(429).json({error: 'try_later'});
+    window.count += 1;
+    attempts.set(request.ip, window);
+    next();
+  }
+
+  async function signIn(request, response, account) {
+    const previous = sessionToken(request);
+    const now = Date.now();
+    const token = randomBytes(32).toString('hex');
+    await db.transaction(async tx => {
+      if (previous) await tx.run('DELETE FROM handmade.sessions WHERE token = $1', [tokenHash(previous)]);
+      await tx.run('DELETE FROM handmade.sessions WHERE expires <= $1', [now]);
+      await tx.run('INSERT INTO handmade.sessions (token, seller_id, expires) VALUES ($1, $2, $3)', [tokenHash(token), account.id, now + sessionAge]);
+    });
+    response.cookie(cookieName, token, {...cookieOptions(request), maxAge: sessionAge});
+    response.json(await session(account));
+  }
+
+  async function createAccount(email, salt, hash, firebaseUid) {
+    const account = {id: randomUUID(), email, can_sell: 0};
+    return db.transaction(async tx => {
+      const added = await tx.run(
+        'INSERT INTO handmade.sellers (id, email, salt, hash) VALUES ($1, $2, $3, $4) ON CONFLICT (email) DO NOTHING',
+        [account.id, email, salt, hash],
+      );
+      if (!added) return null;
+      await tx.run('INSERT INTO handmade.account_profiles (account_id, firebase_uid, can_sell) VALUES ($1, $2, $3)',
+        [account.id, firebaseUid, account.can_sell]);
+      return account;
+    });
+  }
+
+  app.get(['/account/session', '/seller/session'], async (request, response) => response.json(await session(request.account)));
+
+  async function authenticate(request, response) {
+    const registering = /\/register\/?$/i.test(request.path);
+    const email = typeof request.body?.email === 'string' ? request.body.email.trim().toLowerCase() : '';
+    const password = request.body?.password;
+    if (!email || email.length > 254 || typeof password !== 'string' || password.length > 128 ||
+        (registering && (!emailPattern.test(email) || password.length < 8))) {
+      return response.status(registering ? 400 : 401).json({error: registering ? 'invalid_signup' : 'invalid_login'});
+    }
+
+    let account = await db.one(accounts + ' WHERE s.email = $1', [email]);
+    if (registering && account) return response.status(409).json({error: 'email_exists'});
+
+    if (firebaseKey && (!account || account.firebase_uid)) {
+      const identity = await firebaseIdentity(firebaseKey, email, password, registering)
+        .catch(() => ({error: 'auth_unavailable', status: 503}));
+      if (identity.error) return response.status(identity.status).json({error: identity.error});
+      if (account && account.firebase_uid !== identity.id) {
+        return response.status(401).json({error: 'invalid_login'});
+      }
+      if (!account) {
+        account = await createAccount(email, '', '', identity.id);
+        if (!account) account = await db.one(accounts + ' WHERE s.email = $1 AND p.firebase_uid = $2', [email, identity.id]);
+      }
+    } else if (registering) {
+      const salt = randomBytes(16).toString('hex');
+      const hash = await deriveKey(password, salt, 64);
+      account = await createAccount(email, salt, hash.toString('hex'), null);
+    } else {
+      if (account?.firebase_uid) return response.status(503).json({error: 'auth_unavailable'});
+      const hash = await deriveKey(password, account?.salt ?? 'handmade-invalid-email', 64);
+      if (!account || !timingSafeEqual(hash, Buffer.from(account.hash, 'hex'))) {
+        return response.status(401).json({error: 'invalid_login'});
+      }
+    }
+    if (!account) return response.status(409).json({error: 'email_exists'});
+    await signIn(request, response, account);
+  }
+
+  app.post(['/account/register', '/seller/register', '/account/login', '/seller/login'], limitAuthentication, authenticate);
+
+  app.post(['/account/logout', '/seller/logout'], async (request, response) => {
+    const token = sessionToken(request);
+    if (token) await db.run('DELETE FROM handmade.sessions WHERE token = $1', [tokenHash(token)]);
+    response.clearCookie(cookieName, cookieOptions(request)).json(await session(null));
+  });
+
+  app.post('/account/sell', async (request, response) => {
+    if (!request.account) return response.status(401).json({error: 'account_login_required'});
+    const {name: rawName, country, city, story: rawStory, handmade} = request.body ?? {};
+    const name = typeof rawName === 'string' ? rawName.normalize('NFC').trim().replace(/\s+/g, ' ') : '';
+    const story = typeof rawStory === 'string' ? rawStory.trim() : '';
+    if (name.length < 3 || name.length > 55 || !/[\p{L}\p{N}]/u.test(name) || story.length > 480 ||
+        typeof country !== 'string' || !Object.hasOwn(countries, country) || !countries[country].cities.includes(city)) {
+      return response.status(400).json({error: 'invalid_shop'});
+    }
+
+    const nameKey = name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+    const {id} = request.account;
+    const error = await db.transaction(async tx => {
+      await tx.lock(['shop:account:' + id, 'shop:name:' + nameKey]);
+      const existing = await tx.one('SELECT accepted FROM handmade.shops WHERE account_id = $1', [id]);
+      if (!existing && handmade !== true) return 'seller_terms_required';
+      const nameTaken = await tx.one('SELECT account_id FROM handmade.shops WHERE name_key = $1 AND account_id <> $2', [nameKey, id]);
+      if (nameTaken) return 'shop_name_taken';
+
+      await tx.run(
+        'INSERT INTO handmade.shops (account_id, name_key, name, country, city, story, accepted) VALUES ($1, $2, $3, $4, $5, $6, $7) ' +
+        'ON CONFLICT (account_id) DO UPDATE SET name_key = excluded.name_key, name = excluded.name, country = excluded.country, city = excluded.city, story = excluded.story',
+        [id, nameKey, name, country, city, story, existing?.accepted ?? Date.now()],
+      );
+      await tx.run('UPDATE handmade.account_profiles SET can_sell = 1 WHERE account_id = $1', [id]);
+      return null;
+    });
+    if (error) return response.status(error === 'shop_name_taken' ? 409 : 400).json({error});
+    response.json(await session({...request.account, can_sell: 1}));
+  });
+}

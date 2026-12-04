@@ -6,10 +6,14 @@ import pg from 'pg';
 
 const schema = [
   'CREATE TABLE IF NOT EXISTS handmade.sellers (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, salt TEXT NOT NULL, hash TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS handmade.account_profiles (account_id TEXT PRIMARY KEY REFERENCES handmade.sellers(id), firebase_uid TEXT UNIQUE, can_sell INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS handmade.shops (account_id TEXT PRIMARY KEY REFERENCES handmade.sellers(id), name_key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, country TEXT NOT NULL, city TEXT NOT NULL, story TEXT NOT NULL, accepted BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.sessions (token TEXT PRIMARY KEY, seller_id TEXT NOT NULL REFERENCES handmade.sellers(id), expires BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.listings (id TEXT PRIMARY KEY, seller_id TEXT NOT NULL REFERENCES handmade.sellers(id), payload TEXT NOT NULL, created BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.orders (id TEXT PRIMARY KEY, token TEXT NOT NULL, payload TEXT NOT NULL, created BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.order_lines (id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES handmade.orders(id), listing_id TEXT NOT NULL, seller_id TEXT REFERENCES handmade.sellers(id), quantity INTEGER NOT NULL, payload TEXT NOT NULL, shipped INTEGER NOT NULL DEFAULT 0)',
+  'CREATE TABLE IF NOT EXISTS handmade.buyer_orders (order_id TEXT PRIMARY KEY REFERENCES handmade.orders(id), account_id TEXT NOT NULL REFERENCES handmade.sellers(id))',
+  'CREATE INDEX IF NOT EXISTS buyer_orders_account ON handmade.buyer_orders(account_id)',
   'CREATE INDEX IF NOT EXISTS order_lines_listing ON handmade.order_lines(listing_id)',
   'CREATE INDEX IF NOT EXISTS order_lines_seller ON handmade.order_lines(seller_id)',
 ].join(';\n') + ';';

@@ -1,16 +1,10 @@
 import express from 'express';
-import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
-import { promisify } from 'node:util';
+import { randomUUID } from 'node:crypto';
+import { mountAccounts } from './accounts.js';
 import { categories, countries, seed } from '../src/catalog.js';
 import { createOrders } from './orders.js';
 import { openDatabase } from './database.js';
 import { openImageStorage } from './images.js';
-
-const deriveKey = promisify(scrypt);
-const sessionAge = 7 * 24 * 60 * 60 * 1000;
-const minute = 60_000;
-const cookieName = 'handmade_seller';
-const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function cleanText(value, max) {
   return typeof value === 'string' && value.trim().length <= max ? value.trim() : null;
@@ -44,14 +38,6 @@ function cleanListing(body = {}) {
   return {title, maker, description, story, country, city, category, price, image, fulfillment};
 }
 
-function sessionToken(request) {
-  const pair = request.headers.cookie?.split(';').map(value => value.trim()).find(value => value.startsWith(cookieName + '='));
-  const token = pair?.slice(cookieName.length + 1);
-  return token && /^[a-f0-9]{64}$/.test(token) ? token : null;
-}
-
-const tokenHash = token => createHash('sha256').update(token).digest('hex');
-
 export async function createApi(env = process.env) {
   const mode = env.HANDMADE_BACKEND || 'sqlite';
   if (mode !== 'supabase' && mode !== 'sqlite') throw new Error('HANDMADE_BACKEND deve ser sqlite ou supabase.');
@@ -67,19 +53,30 @@ export async function createApi(env = process.env) {
   const images = await openImageStorage(mode, env);
   const db = await openDatabase(mode, env);
   const orders = createOrders(db);
-  const listing = row => images.resolve({...JSON.parse(row.payload), id: row.id});
+  const listings = 'SELECT l.id, l.payload, s.account_id AS shop_id, s.name AS shop_name, s.story AS shop_story, ' +
+    's.city AS shop_city, s.country AS shop_country FROM handmade.listings AS l LEFT JOIN handmade.shops AS s ON s.account_id = l.seller_id';
+  const shopFor = id => db.one('SELECT name, country, city, story FROM handmade.shops WHERE account_id = $1', [id]);
+  const listing = row => {
+    const item = {...JSON.parse(row.payload), id: row.id};
+    if (row.shop_id) {
+      item.maker = row.shop_name;
+      item.story = row.shop_story;
+      item.shopId = row.shop_id;
+      item.shopCity = row.shop_city;
+      item.shopCountry = row.shop_country;
+    }
+    return images.resolve(item);
+  };
 
-  async function account(seller) {
-    if (!seller) return {seller: null, items: [], orders: []};
-    const [rows, sellerOrders] = await Promise.all([
-      db.all('SELECT id, payload FROM handmade.listings WHERE seller_id = $1 ORDER BY created DESC', [seller.id]),
+  async function sellerDetails(seller) {
+    const [rows, sellerOrders, shop] = await Promise.all([
+      db.all(listings + ' WHERE l.seller_id = $1 ORDER BY l.created DESC', [seller.id]),
       orders.forSeller(seller.id),
+      shopFor(seller.id),
     ]);
-    return {seller: {email: seller.email}, items: await orders.withAvailability(rows.map(listing)), orders: sellerOrders};
+    return {shop: shop ?? null, items: await orders.withAvailability(rows.map(listing)), orders: sellerOrders};
   }
 
-  const cookieOptions = request => ({httpOnly: true, sameSite: 'strict', path: '/api', secure: request.secure});
-  const attempts = new Map();
   const app = express();
   app.disable('x-powered-by');
   if (env.HANDMADE_TRUST_PROXY === '1') app.set('trust proxy', 1);
@@ -93,91 +90,22 @@ export async function createApi(env = process.env) {
         return response.status(403).json({error: 'forbidden'});
       }
     }
-    const token = sessionToken(request);
-    if (token) request.seller = await db.one(
-      'SELECT s.id, s.email FROM handmade.sessions AS t JOIN handmade.sellers AS s ON t.seller_id = s.id WHERE t.token = $1 AND t.expires > $2',
-      [tokenHash(token), Date.now()],
-    );
     next();
   });
 
   app.use(express.json({limit: '2mb'}));
-
-  function limitAuthentication(request, response, next) {
-    const now = Date.now();
-    for (const [address, previous] of attempts) {
-      if (previous.until <= now) attempts.delete(address);
-    }
-    const window = attempts.get(request.ip) ?? {count: 0, until: now + minute};
-    if (window.count >= 12) return response.status(429).json({error: 'try_later'});
-    window.count += 1;
-    attempts.set(request.ip, window);
-    next();
-  }
-
-  async function signIn(request, response, seller) {
-    const previous = sessionToken(request);
-    const now = Date.now();
-    const token = randomBytes(32).toString('hex');
-    await db.transaction(async tx => {
-      if (previous) await tx.run('DELETE FROM handmade.sessions WHERE token = $1', [tokenHash(previous)]);
-      await tx.run('DELETE FROM handmade.sessions WHERE expires <= $1', [now]);
-      await tx.run('INSERT INTO handmade.sessions (token, seller_id, expires) VALUES ($1, $2, $3)', [tokenHash(token), seller.id, now + sessionAge]);
-    });
-    const sellerAccount = await account(seller);
-    response.cookie(cookieName, token, {...cookieOptions(request), maxAge: sessionAge});
-    response.json(sellerAccount);
-  }
-
-  app.get('/seller/session', async (request, response) => response.json(await account(request.seller)));
-
-  app.post('/seller/register', limitAuthentication, async (request, response) => {
-    const email = cleanText(request.body?.email, 254)?.toLowerCase();
-    const password = request.body?.password;
-    if (!email || !emailPattern.test(email) || typeof password !== 'string' || password.length < 8 || password.length > 128) {
-      return response.status(400).json({error: 'invalid_signup'});
-    }
-    const salt = randomBytes(16).toString('hex');
-    const hash = await deriveKey(password, salt, 64);
-    const seller = {id: randomUUID(), email};
-    const added = await db.run(
-      'INSERT INTO handmade.sellers (id, email, salt, hash) VALUES ($1, $2, $3, $4) ON CONFLICT (email) DO NOTHING',
-      [seller.id, seller.email, salt, hash.toString('hex')],
-    );
-    if (!added) {
-      return response.status(409).json({error: 'email_exists'});
-    }
-    await signIn(request, response, seller);
-  });
-
-  app.post('/seller/login', limitAuthentication, async (request, response) => {
-    const email = cleanText(request.body?.email, 254)?.toLowerCase();
-    const password = request.body?.password;
-    if (!email || typeof password !== 'string' || password.length > 128) {
-      return response.status(401).json({error: 'invalid_login'});
-    }
-    const seller = await db.one('SELECT id, email, salt, hash FROM handmade.sellers WHERE email = $1', [email]);
-    const hash = await deriveKey(password, seller?.salt ?? 'handmade-seller-invalid-email', 64);
-    if (!seller || !timingSafeEqual(hash, Buffer.from(seller.hash, 'hex'))) {
-      return response.status(401).json({error: 'invalid_login'});
-    }
-    await signIn(request, response, seller);
-  });
-
-  app.post('/seller/logout', async (request, response) => {
-    const token = sessionToken(request);
-    if (token) await db.run('DELETE FROM handmade.sessions WHERE token = $1', [tokenHash(token)]);
-    response.clearCookie(cookieName, cookieOptions(request)).json(await account(null));
-  });
+  mountAccounts(app, db, env.FIREBASE_API_KEY, sellerDetails);
 
   app.get('/listings', async (request, response) => {
-    const rows = await db.all('SELECT id, payload FROM handmade.listings ORDER BY created DESC');
+    const rows = await db.all(listings + ' ORDER BY l.created DESC');
     response.json(await orders.withAvailability([...rows.map(listing), ...seed]));
   });
 
   app.post('/listings', async (request, response) => {
     if (!request.seller) return response.status(401).json({error: 'seller_login_required'});
-    const draft = cleanListing(request.body);
+    const shop = await shopFor(request.seller.id);
+    if (shop && request.body?.handmade !== true) return response.status(400).json({error: 'seller_terms_required'});
+    const draft = cleanListing(shop ? {...request.body, maker: shop.name, story: shop.story} : (request.body ?? {}));
     if (!draft) return response.status(400).json({error: 'invalid_listing'});
     const {image, ...details} = draft;
     const id = randomUUID();
@@ -201,7 +129,8 @@ export async function createApi(env = process.env) {
       throw error;
     }
     const availableStock = item.fulfillment.mode === 'ready' ? item.fulfillment.stock : null;
-    response.status(201).json(images.resolve({...item, availableStock}));
+    const shopInfo = shop ? {shopId: request.seller.id, shopCity: shop.city, shopCountry: shop.country} : {};
+    response.status(201).json(images.resolve({...item, ...shopInfo, availableStock}));
   });
 
   orders.mount(app);

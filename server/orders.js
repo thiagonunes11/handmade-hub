@@ -36,7 +36,8 @@ function readDraft(body) {
 
 export function createOrders(db) {
   const exampleListings = new Map(seed.map(item => [item.id, item]));
-  const findOrder = 'SELECT id, token, payload FROM handmade.orders WHERE id = $1';
+  const findOrder = 'SELECT o.id, o.token, o.payload, b.account_id FROM handmade.orders AS o ' +
+    'LEFT JOIN handmade.buyer_orders AS b ON b.order_id = o.id WHERE o.id = $1';
 
   async function summary(row, client = db) {
     const lines = await client.all('SELECT payload, shipped FROM handmade.order_lines WHERE order_id = $1', [row.id]);
@@ -46,12 +47,15 @@ export function createOrders(db) {
     };
   }
 
-  function purchase(draft, sellerId) {
+  function purchase(draft, accountId, sellerId) {
     return db.transaction(async tx => {
       await tx.lock(['order:' + draft.id, ...draft.items.map(item => 'listing:' + item.id)]);
       const existing = await tx.one(findOrder, [draft.id]);
       if (existing) {
-        return existing.token === draft.token ? {order: await summary(existing, tx)} : {error: 'order_unavailable', status: 409};
+        if (existing.token !== draft.token || (existing.account_id && existing.account_id !== accountId)) {
+          return {error: 'order_unavailable', status: 409};
+        }
+        return {order: {...await summary(existing, tx), accountOrder: Boolean(existing.account_id)}};
       }
       const lines = [];
       for (const requested of draft.items) {
@@ -92,13 +96,16 @@ export function createOrders(db) {
       };
       const order = {id: draft.id, token: draft.token, payload: JSON.stringify(payload)};
       await tx.run('INSERT INTO handmade.orders (id, token, payload, created) VALUES ($1, $2, $3, $4)', [order.id, order.token, order.payload, created]);
+      if (accountId) {
+        await tx.run('INSERT INTO handmade.buyer_orders (order_id, account_id) VALUES ($1, $2)', [order.id, accountId]);
+      }
       for (const {seller, data} of lines) {
         await tx.run(
           'INSERT INTO handmade.order_lines (id, order_id, listing_id, seller_id, quantity, payload) VALUES ($1, $2, $3, $4, $5, $6)',
           [randomUUID(), order.id, data.itemId, seller, data.quantity, JSON.stringify(data)],
         );
       }
-      return {order: await summary(order, tx)};
+      return {order: {...await summary(order, tx), accountOrder: Boolean(accountId)}};
     });
   }
 
@@ -131,15 +138,27 @@ export function createOrders(db) {
       app.post('/orders', async (request, response) => {
         const draft = readDraft(request.body);
         if (!draft) return response.status(400).json({error: 'invalid_checkout'});
-        const result = await purchase(draft, request.seller?.id);
+        if (request.body.guest === false && !request.account) {
+          return response.status(401).json({error: 'account_login_required'});
+        }
+        const result = await purchase(draft, request.body.guest === true ? null : request.account?.id, request.seller?.id);
         return result.error
           ? response.status(result.status).json({error: result.error})
           : response.status(201).json(result.order);
       });
+      app.get('/orders', async (request, response) => {
+        if (!request.account) return response.status(401).json({error: 'account_login_required'});
+        const rows = await db.all(
+          'SELECT o.id, o.payload FROM handmade.buyer_orders AS b JOIN handmade.orders AS o ON o.id = b.order_id ' +
+          'WHERE b.account_id = $1 ORDER BY o.created DESC', [request.account.id],
+        );
+        response.json(await Promise.all(rows.map(row => summary(row))));
+      });
       app.get('/orders/:id', async (request, response) => {
         const token = (request.get('authorization') ?? '').match(/^Bearer ([a-f0-9]{64})$/i)?.[1];
-        const row = token ? await db.one(findOrder, [request.params.id]) : null;
-        if (!row || !token || row.token !== hash(token)) return response.status(404).json({error: 'order_unavailable'});
+        const row = token || request.account ? await db.one(findOrder, [request.params.id]) : null;
+        const allowed = row?.account_id ? row.account_id === request.account?.id : token && row?.token === hash(token);
+        if (!allowed) return response.status(404).json({error: 'order_unavailable'});
         response.json(await summary(row));
       });
       app.post('/seller/order-items/:id/ship', async (request, response) => {

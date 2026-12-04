@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { categories, countries, formatPrice } from './catalog.js';
 import { ProductPhoto } from './Catalog.jsx';
 import { preparePhoto } from './storage.js';
-import SellerLogin from './SellerLogin.jsx';
+import AccountLogin from './AccountLogin.jsx';
 import { serverMessage } from './api.js';
 import { Checkout, FulfillmentFields, ProductPurchase, ProductionTime } from './Commerce.jsx';
 import { amountInCents, fulfillmentFor, fulfillmentLabel, remainingStock } from './commerce.js';
 
-function LocationFields({ selection, onChange, text, countryName, selling = false, existingItems = [] }) {
+function LocationFields({ selection, onChange, text, countryName, selling = false, shop = false, existingItems = [] }) {
   const { country, city } = selection;
   const cities = [...new Set([
     ...countries[country].cities,
@@ -16,21 +16,22 @@ function LocationFields({ selection, onChange, text, countryName, selling = fals
   return (
     <div className="row location-fields">
       <label>
-        {text(selling ? 'País de envio' : 'País')}
+        {text(selling && !shop ? 'País de envio' : 'País')}
         <select
           name="country"
           value={country}
           onChange={event => {
             const nextCountry = event.target.value;
-            onChange({country: nextCountry, city: selling ? countries[nextCountry].cities[0] : ''});
+            onChange({country: nextCountry, city: selling && !shop ? countries[nextCountry].cities[0] : ''});
           }}
         >
           {Object.keys(countries).map(code => <option key={code} value={code}>{countryName(code)}</option>)}
         </select>
       </label>
       <label>
-        {text(selling ? 'Cidade de envio' : 'Cidade')}
-        <select name="city" value={city} onChange={event => onChange({country, city: event.target.value})}>
+        {text(selling && !shop ? 'Cidade de envio' : 'Cidade')}
+        <select name="city" required={shop} value={city} onChange={event => onChange({country, city: event.target.value})}>
+          {shop && <option value="">{text('Selecione uma cidade')}</option>}
           {!selling && <option value="">{text('Todas as cidades')}</option>}
           {cities.map(choice => <option key={choice}>{choice}</option>)}
         </select>
@@ -99,7 +100,7 @@ function FilterForm({ filters, currency, text, onApply, close }) {
   );
 }
 
-function ListingForm({ location, text, countryName, onPublish, close }) {
+function ListingForm({ location, shop, text, countryName, onPublish, close }) {
   const pickupCities = countries[location.country].cities;
   const [selection, setSelection] = useState(() => ({
     country: location.country,
@@ -113,7 +114,7 @@ function ListingForm({ location, text, countryName, onPublish, close }) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const title = data.get('title').trim();
-    const maker = data.get('maker').trim();
+    const maker = shop?.name ?? data.get('maker')?.trim();
     setError('');
     if (!title || !maker) {
       setError('Preencha o título e o nome do ateliê.');
@@ -142,7 +143,8 @@ function ListingForm({ location, text, countryName, onPublish, close }) {
         category: data.get('category'),
         price: Number(data.get('price')),
         description: data.get('description').trim(),
-        story: data.get('story').trim(),
+        story: shop?.story ?? data.get('story')?.trim(),
+        handmade: data.has('handmade'),
       });
       close();
     } catch (failure) {
@@ -154,6 +156,7 @@ function ListingForm({ location, text, countryName, onPublish, close }) {
   return (
     <>
       <h2 id="panel-title">{text('Anunciar uma peça')}</h2>
+      {shop && <p className="meta">{shop.name}</p>}
       <form className="form" onSubmit={submit}>
         <label className="photo-field">
           {text('Foto da peça')}
@@ -182,13 +185,13 @@ function ListingForm({ location, text, countryName, onPublish, close }) {
             </select>
           </label>
         </div>
-        <label>{text('Nome do ateliê')}<input name="maker" maxLength={55} required /></label>
+        {!shop && <label>{text('Nome do ateliê')}<input name="maker" maxLength={55} required /></label>}
         <LocationFields selection={selection} onChange={setSelection} text={text} countryName={countryName} selling />
         <FulfillmentFields currency={countries[selection.country].currency} text={text} />
         <details className="listing-details">
-          <summary>{text('Descrição e história do ateliê (opcional)')}</summary>
+          <summary>{text(shop ? 'Descrição da peça (opcional)' : 'Descrição e história do ateliê (opcional)')}</summary>
           <label>{text('Descrição da peça')}<textarea name="description" rows={2} maxLength={320} /></label>
-          <label>{text('História do ateliê')}<textarea name="story" rows={3} maxLength={480} /></label>
+          {!shop && <label>{text('História do ateliê')}<textarea name="story" rows={3} maxLength={480} /></label>}
         </details>
         <label className="check"><input name="handmade" type="checkbox" required />{text('Eu fiz esta peça.')}</label>
         <button className="primary" type="submit" disabled={submitting}>{text('Publicar no catálogo de demonstração')}</button>
@@ -198,28 +201,133 @@ function ListingForm({ location, text, countryName, onPublish, close }) {
   );
 }
 
-export default function Dialogs({ view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, onView, onLocation, onPublish, onAdd, onOrder, onOrders, onFilters, onAuthenticate }) {
+function ShopSetup({location, shop, text, countryName, onSave}) {
+  const [selection, setSelection] = useState(() => ({
+    country: shop?.country ?? location.country,
+    city: shop?.city ?? location.city ?? '',
+  }));
+  const [name, setName] = useState(shop?.name ?? '');
+  const [story, setStory] = useState(shop?.story ?? '');
+  const [reviewing, setReviewing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const heading = useRef(null);
+
+  useEffect(() => { heading.current?.focus(); }, [reviewing]);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (!reviewing && !shop) {
+      const cleanName = name.trim().replace(/\s+/g, ' ');
+      if (cleanName.length < 3 || !countries[selection.country].cities.includes(selection.city)) {
+        setError('Confira o nome e a localização da loja.');
+        return;
+      }
+      setName(cleanName);
+      setError('');
+      setReviewing(true);
+      return;
+    }
+
+    setError('');
+    setSubmitting(true);
+    try {
+      await onSave({...selection, name, story, handmade: new FormData(event.currentTarget).has('handmade')});
+    } catch (failure) {
+      if (['invalid_shop', 'shop_name_taken'].includes(failure.message)) setReviewing(false);
+      setError(serverMessage(failure));
+      setSubmitting(false);
+    }
+  }
+
+  return <>
+    <h2 id="panel-title" ref={heading} tabIndex={-1}>{text(shop ? 'Editar loja' : reviewing ? 'Revise sua loja' : 'Configurar loja')}</h2>
+    {!shop && <ol className="shop-steps" aria-label={text('Etapas da abertura da loja')}>
+      <li aria-current={!reviewing ? 'step' : undefined}>{text('Dados da loja')}</li>
+      <li aria-current={reviewing ? 'step' : undefined}>{text('Revisar e abrir')}</li>
+    </ol>}
+    <form className="form" onSubmit={submit}>
+      {reviewing ? <>
+        <dl className="shop-review">
+          <div><dt>{text('Nome da loja')}</dt><dd>{name}</dd></div>
+          <div><dt>{text('Localização')}</dt><dd>{selection.city}, {countryName(selection.country)}</dd></div>
+          <div><dt>{text('Moeda inicial dos anúncios')}</dt><dd>{countries[selection.country].currency}</dd></div>
+          {story.trim() && <div><dt>{text('História do ateliê')}</dt><dd className="studio-story">{story.trim()}</dd></div>}
+        </dl>
+        <label className="check"><input name="handmade" type="checkbox" required />{text('Vou vender peças feitas por mim.')}</label>
+      </> : <>
+        <label>{text('Nome da loja')}<input name="name" minLength={3} maxLength={55} value={name} onChange={event => setName(event.target.value)} required /></label>
+        <LocationFields selection={selection} onChange={setSelection} text={text} countryName={countryName} selling shop />
+        <label>{text('História da loja (opcional)')}<textarea name="story" rows={3} maxLength={480} value={story} onChange={event => setStory(event.target.value)} /></label>
+      </>}
+      {error && <p className="form-error" role="alert">{text(error)}</p>}
+      <div className="shop-form-actions">
+        {reviewing && <button className="secondary" type="button" disabled={submitting} onClick={() => {
+          setError('');
+          setReviewing(false);
+        }}>{text('Voltar')}</button>}
+        <button className="primary" type="submit" disabled={submitting}>{text(shop ? 'Salvar alterações' : reviewing ? 'Abrir loja' : 'Continuar')}</button>
+      </div>
+    </form>
+  </>;
+}
+
+export default function Dialogs({ view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, onView, onLocation, onPublish, onAdd, onOrder, onOrders, onFilters, onAuthenticate, account, onSignOut, onSell, onSaveShop }) {
   const dialogRef = useRef(null);
   const close = () => dialogRef.current.close();
   const isOpen = Boolean(view);
 
   useEffect(() => {
-    if (isOpen && !dialogRef.current.open) dialogRef.current.showModal();
+    const dialog = dialogRef.current;
+    if (isOpen && !dialog.open) dialog.showModal();
+    if (!isOpen && dialog.open) dialog.close();
   }, [isOpen]);
 
   const item = items.find(piece => piece.id === view?.id);
   let content;
 
-  if (view?.type === 'seller-login') {
-    content = <SellerLogin text={text} onAuthenticate={onAuthenticate} close={close} />;
+  if (view?.type === 'login') {
+    content = <AccountLogin key={view.intent} text={text} onAuthenticate={onAuthenticate} intent={view.intent} />;
+  } else if (view?.type === 'account') {
+    content = <>
+      <h2 id="panel-title">{text('Minha conta')}</h2>
+      {account.user && <p>{account.user.email}</p>}
+      <div className="account-actions">
+        {!account.user && <button className="primary" onClick={() => onView({type: 'login', intent: 'account'})}>{text('Entrar ou criar conta')}</button>}
+        <button className="secondary" onClick={() => { onOrders(); close(); }}>{text('Meus pedidos')}</button>
+        <button type="button" className="secondary" onClick={onSell}>{text(account.seller ? 'Painel do vendedor' : 'Abrir minha loja')}</button>
+        {account.user && <button className="plain" onClick={onSignOut}>{text('Sair da conta')}</button>}
+      </div>
+    </>;
+  } else if (view?.type === 'shop-setup') {
+    content = <ShopSetup location={location} shop={account.seller?.shop} text={text} countryName={countryName} onSave={onSaveShop} />;
+  } else if (view?.type === 'shop-opened') {
+    content = <>
+      <h2 id="panel-title">{text('Sua loja está aberta')}</h2>
+      <p><strong>{account.seller?.shop?.name}</strong></p>
+      <p>{text('Adicione uma foto e um preço para publicar sua primeira peça.')}</p>
+      <div className="account-actions">
+        <button className="primary" type="button" onClick={() => onView({type: 'sell'})}>{text('Anunciar a primeira peça')}</button>
+        <button className="secondary" type="button" onClick={close}>{text('Ir para meus anúncios')}</button>
+      </div>
+    </>;
+  } else if (view?.type === 'checkout-entry') {
+    content = <>
+      <h2 id="panel-title">{text('Finalizar pedido')}</h2>
+      <p>{text('Entre para acompanhar este pedido em qualquer dispositivo.')}</p>
+      <div className="account-actions">
+        <button className="primary" onClick={() => onView({type: 'login', intent: 'checkout'})}>{text('Entrar ou criar conta')}</button>
+        <button className="secondary" onClick={() => onView({type: 'checkout', guest: true})}>{text('Continuar como visitante')}</button>
+      </div>
+    </>;
   } else if (view?.type === 'location') {
     content = <LocationForm location={location} items={items} text={text} countryName={countryName} onApply={onLocation} close={close} />;
   } else if (view?.type === 'filters') {
     content = <FilterForm filters={filters} currency={currency} text={text} onApply={onFilters} close={close} />;
   } else if (view?.type === 'sell') {
-    content = <ListingForm location={location} text={text} countryName={countryName} onPublish={onPublish} close={close} />;
+    content = <ListingForm location={location} shop={account.seller?.shop} text={text} countryName={countryName} onPublish={onPublish} close={close} />;
   } else if (view?.type === 'checkout') {
-    content = <Checkout lines={cartLines} locale={locale} text={text} countryName={countryName} onOrder={onOrder} />;
+    content = <Checkout lines={cartLines} locale={locale} text={text} countryName={countryName} onOrder={onOrder} guest={view.guest} />;
   } else if (view?.type === 'order-placed') {
     content = <>
       <h2 id="panel-title">{text('Pedido confirmado')}</h2>
@@ -264,12 +372,12 @@ export default function Dialogs({ view, location, items, purchasable, owned, car
   } else if (item && view.type === 'studio') {
     content = <>
       <h2 id="panel-title">{item.maker}</h2>
-      <p className="meta">{item.city} · {countryName(item.country)}</p>
+      <p className="meta">{item.shopCity ?? item.city} · {countryName(item.shopCountry ?? item.country)}</p>
       <h3>{text('Sobre o ateliê')}</h3>
       <p className="studio-story">{item.story}</p>
       <h3>{text('Peças do ateliê')}</h3>
       <div className="studio-grid">
-        {items.filter(piece => piece.maker === item.maker && piece.country === item.country).map(piece => (
+        {items.filter(piece => item.shopId ? piece.shopId === item.shopId : !piece.shopId && piece.maker === item.maker && piece.country === item.country).map(piece => (
           <button key={piece.id} className="item-open" type="button" onClick={() => onView({type: 'product', id: piece.id})}>
             <ProductPhoto item={piece} />
             <span className="item-title">{piece.title}</span>

@@ -12,9 +12,14 @@ import { detectDeviceLanguage, loadDemo, saveDemo } from './storage.js';
 const buyerTabs = [
   {id: 'explore', label: 'Explorar', icon: '⌕'},
   {id: 'saved', label: 'Salvos', icon: '♡'},
-  {id: 'orders', label: 'Pedidos', icon: '☷'},
   {id: 'cart', label: 'Carrinho', icon: '▱'},
 ];
+
+const emptyAccount = {user: null, seller: null, items: [], orders: []};
+
+function AccountIcon() {
+  return <span aria-hidden="true" className="account-icon" />;
+}
 
 const defaultFilters = {min: '', max: '', order: 'default'};
 const normalize = value => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
@@ -37,7 +42,7 @@ export default function App() {
   const [demo, setDemo] = useState(loadDemo);
   const demoRef = useRef(demo);
   const [deviceLanguage] = useState(detectDeviceLanguage);
-  const [account, setAccount] = useState({seller: null, items: [], orders: []});
+  const [account, setAccount] = useState(emptyAccount);
   const [published, setPublished] = useState(null);
   const serverRevision = useRef(0);
   const [location, setLocation] = useState({country: 'BR', city: ''});
@@ -67,7 +72,7 @@ export default function App() {
       const revision = ++serverRevision.current;
       try {
         const [sellerAccount, listings] = await Promise.all([
-          requestApi('/seller/session', undefined, controller.signal),
+          requestApi('/account/session', undefined, controller.signal),
           requestApi('/listings', undefined, controller.signal),
         ]);
         if (!controller.signal.aborted && revision === serverRevision.current) {
@@ -134,7 +139,8 @@ export default function App() {
   const heroLocation = (country === 'BR' && city ? city + ' · ' + countryName(country) : countryName(country)).toLocaleUpperCase(locale);
 
   const sellerItems = account.items.map(item => itemCopy(item, locale));
-  const sellerLocation = {country: sellerItems[0]?.country ?? 'BR', city: sellerItems[0]?.city ?? ''};
+  const sellerLocation = account.seller?.shop
+    ?? {country: sellerItems[0]?.country ?? 'BR', city: sellerItems[0]?.city ?? ''};
   const converted = currency !== 'local' && visibleItems.some(item => countries[item.country].currency !== currency);
 
   function toggleFavorite(id) {
@@ -150,11 +156,7 @@ export default function App() {
   }
 
   function changeRole(role) {
-    if (role === 'seller' && !account.seller) {
-      setView({type: 'seller-login'});
-      return;
-    }
-    if (demo.role === role) return;
+    setView(null);
     updateDemo({role});
     setBuyerView('explore');
     setNotice('');
@@ -171,18 +173,46 @@ export default function App() {
     setLocation(next);
   }
 
-  async function authenticate(credentials, registering) {
-    const sellerAccount = await requestApi(registering ? '/seller/register' : '/seller/login', credentials);
+  function openSelling() {
+    if (!account.user) setView({type: 'login', intent: 'seller'});
+    else if (!account.seller) setView({type: 'shop-setup'});
+    else changeRole('seller');
+  }
+
+  async function authenticate(credentials, registering, intent) {
+    const session = await requestApi(registering ? '/account/register' : '/account/login', credentials);
     serverRevision.current += 1;
-    setAccount(sellerAccount);
-    updateDemo({role: 'seller'});
-    setBuyerView('explore');
-    window.scrollTo(0, 0);
+    setAccount(session);
+    if (intent === 'seller') {
+      if (session.seller) changeRole('seller');
+      else setView({type: 'shop-setup'});
+    } else if (intent === 'checkout') {
+      setView({type: 'checkout', guest: false});
+    } else if (intent === 'orders') {
+      setView(null);
+    } else {
+      setView({type: 'account'});
+    }
+  }
+
+  async function saveShop(draft) {
+    const editing = Boolean(account.seller?.shop);
+    const session = await requestApi('/account/sell', draft);
+    serverRevision.current += 1;
+    setAccount(session);
+    changeRole('seller');
+    if (!editing) setView({type: 'shop-opened'});
+    else setNotice('Alterações da loja salvas.');
+    refreshStock();
+  }
+
+  function beginCheckout() {
+    setView(account.user ? {type: 'checkout', guest: false} : {type: 'checkout-entry'});
   }
 
   async function signOut() {
     try {
-      const sellerAccount = await requestApi('/seller/logout', {});
+      const sellerAccount = await requestApi('/account/logout', {});
       serverRevision.current += 1;
       setAccount(sellerAccount);
       changeRole('buyer');
@@ -232,7 +262,7 @@ export default function App() {
     const submitted = new Set(draft.items.map(line => line.id));
     updateDemo({
       cart: demoRef.current.cart.filter(line => !submitted.has(line.id)),
-      orders: [{id: order.id, token: draft.token}, ...demoRef.current.orders.filter(previous => previous.id !== order.id)],
+      orders: order.accountOrder ? demoRef.current.orders : [{id: order.id, token: draft.token}, ...demoRef.current.orders.filter(previous => previous.id !== order.id)],
     });
     setView({type: 'order-placed', orderId: order.id});
     refreshStock();
@@ -268,6 +298,9 @@ export default function App() {
                   {text(tab.label)}{tab.id === 'cart' && cartCount > 0 && <span className="cart-count">{cartCount}</span>}
                 </button>
               ))}
+              {!isSeller && <button type="button" className="plain buyer-tab account-launch" aria-haspopup="dialog" onClick={() => setView({type: 'account'})}>
+                <AccountIcon />{text('Minha conta')}
+              </button>}
               <select
                 id="language" className="language-select"
                 aria-label={text('Idioma')}
@@ -278,11 +311,6 @@ export default function App() {
                 <option value="en" lang="en">EN</option>
                 <option value="es" lang="es">ES</option>
               </select>
-              {!isSeller && (
-                <button type="button" className="primary sell-launch" onClick={() => changeRole('seller')}>
-                  <span aria-hidden="true">+</span>{text('Vender')}
-                </button>
-              )}
             </nav>
           </div>
           {!isSeller && <div className={exploring ? 'top-actions' : 'top-actions top-actions--collection'}>
@@ -311,6 +339,7 @@ export default function App() {
             items={sellerItems} orders={account.orders} seller={account.seller} locale={locale} text={text}
             onList={() => setView({type: 'sell'})} onItem={id => setView({type: 'seller-product', id})}
             onShop={() => changeRole('buyer')} onSignOut={signOut} onShip={shipOrder}
+            onSetup={() => setView({type: 'shop-setup'})} countryName={countryName}
           />
         )}
         {!isSeller && exploring && <section className="hero" aria-labelledby="hero-title">
@@ -333,9 +362,12 @@ export default function App() {
         </section>}
 
         {!isSeller && buyerView === 'cart' && (
-          <Cart lines={cartLines} locale={locale} text={text} onQuantity={changeQuantity} onCheckout={() => setView({type: 'checkout'})} />
+          <Cart lines={cartLines} locale={locale} text={text} onQuantity={changeQuantity} onCheckout={beginCheckout} />
         )}
-        {!isSeller && buyerView === 'orders' && <BuyerOrders references={demo.orders} locale={locale} text={text} />}
+        {!isSeller && buyerView === 'orders' && <BuyerOrders
+          key={account.user?.id ?? 'guest'} user={account.user} references={demo.orders} locale={locale} text={text}
+          onSignIn={() => setView({type: 'login', intent: 'orders'})}
+        />}
         {!isSeller && (exploring || buyerView === 'saved') && <Catalog
           items={visibleItems} locale={locale} text={text} currency={currency} converted={converted}
           query={query} category={category} buyerView={buyerView} favorites={demo.favorites}
@@ -354,8 +386,8 @@ export default function App() {
             <span>{text(tab.label)}{tab.id === 'cart' && cartCount > 0 && <span className="cart-count">{cartCount}</span>}</span>
           </button>
         ))}
-        <button type="button" className="mobile-sell" onClick={() => changeRole('seller')}>
-          <span className="mobile-nav-icon" aria-hidden="true">+</span>{text('Vender')}
+        <button type="button" aria-haspopup="dialog" onClick={() => setView({type: 'account'})}>
+          <AccountIcon />{text('Conta')}
         </button>
       </nav>}
 
@@ -365,7 +397,8 @@ export default function App() {
         locale={locale} text={text} countryName={countryName} filters={filters} currency={currency}
         onView={setView} onLocation={changeLocation} onPublish={publish} onAdd={addToCart}
         onOrder={placeOrder} onOrders={() => showCatalog('orders')}
-        onFilters={setFilters} onAuthenticate={authenticate}
+        onFilters={setFilters} onAuthenticate={authenticate} account={account}
+        onSignOut={signOut} onSell={openSelling} onSaveShop={saveShop}
       />
       <div className="toast" role="status" hidden={!notice}>{notice && text(notice)}</div>
     </>

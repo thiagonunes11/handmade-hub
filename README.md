@@ -46,10 +46,18 @@ Em **Settings → Environment Variables**, adicione `SUPABASE_DB_URL`, `SUPABASE
 
 [Variáveis de ambiente da Vercel](https://vercel.com/docs/environment-variables)
 
+## Contas e Firebase
+
+Em **Minha conta**, compradores entram, criam uma conta e acompanham pedidos associados à sessão em qualquer dispositivo. O checkout também aceita visitantes, cujos pedidos ficam acessíveis no navegador usado na compra. Em **Minha conta → Abrir minha loja**, o titular da conta cadastra o nome público, a localização e a história opcional do ateliê. Após revisar e confirmar que vende peças feitas por ele, abre a loja e pode publicar o primeiro anúncio. A origem do ateliê define a moeda inicial de um anúncio. Os dados da loja podem ser editados no painel. Documentos e dados bancários não fazem parte do cadastro do MVP.
+
+Para usar o Firebase Authentication nas novas contas, habilite **Email/Password** no projeto Firebase e configure `FIREBASE_API_KEY` com a chave Web desse projeto na API. Na Vercel, adicione essa variável em **Production** e publique novamente. Sem essa variável, a API usa a autenticação existente do Handmade Hub. As contas já cadastradas com senha local continuam usando essa senha. Os pedidos e as permissões ficam no banco do Handmade Hub.
+
+[Firebase Authentication com e-mail e senha](https://firebase.google.com/docs/auth/web/password-auth) · [API REST do Firebase Authentication](https://firebase.google.com/docs/reference/rest/auth)
+
 ## Experimentar o app
 
 - **Comprar:** explore o catálogo, filtre por país e cidade, adicione peças ao carrinho e conclua um pedido com endereço de entrega.
-- **Vender:** selecione **Vender** e crie uma conta de teste ou faça login. Publique peças à pronta entrega com estoque ou sob encomenda com prazo de produção e personalização opcional. No painel, acompanhe seus próprios pedidos e marque os itens enviados.
+- **Vender:** selecione **Minha conta → Abrir minha loja**, crie uma conta de teste ou faça login e configure a loja. Publique peças à pronta entrega com estoque ou sob encomenda com prazo de produção e personalização opcional. No painel, acompanhe seus próprios pedidos e marque os itens enviados.
 - **Idiomas e moedas:** português, inglês e espanhol. A preferência inicial segue o navegador. A moeda de exibição pode ser alterada no cabeçalho e os anúncios mantêm o valor e a moeda originais.
 
 O frete, o pagamento e as taxas de câmbio são simulados. Use credenciais e endereços de teste.
@@ -62,7 +70,7 @@ O frete, o pagamento e as taxas de câmbio são simulados. Use credenciais e end
 | `src/Catalog.jsx` | Exploração e favoritos |
 | `src/Commerce.jsx` | Carrinho, checkout e pedidos do comprador |
 | `src/Dialogs.jsx` | Detalhes, localização, filtros e anúncio |
-| `src/SellerLogin.jsx` e `src/SellerDashboard.jsx` | Login, anúncios e pedidos do vendedor |
+| `src/AccountLogin.jsx` e `src/SellerDashboard.jsx` | Acesso à conta, anúncios e pedidos do vendedor |
 | `src/catalog.js`, `src/i18n.js` e `src/styles.css` | Catálogo de exemplo, traduções e layout |
 | `server/api.js` e `server/orders.js` | Autenticação, anúncios, pedidos e estoque |
 | `server/database.js` e `server/images.js` | Postgres, SQLite e armazenamento das fotos |
