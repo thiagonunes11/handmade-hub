@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import StudioReviews from './StudioReviews.jsx';
 import AccountPage from './AccountPage.jsx';
 import Catalog from './Catalog.jsx';
 import Dialogs from './Dialogs.jsx';
@@ -6,7 +7,7 @@ import SellerDashboard from './SellerDashboard.jsx';
 import { requestApi, serverMessage } from './api.js';
 import { BuyerOrders, Cart } from './Commerce.jsx';
 import { remainingStock } from './commerce.js';
-import { countries, displayCurrencies, displayPrice, itemCopy, locales, seed } from './catalog.js';
+import { countries, displayCurrencies, displayPrice, itemCopy, locales, seed, studioKey } from './catalog.js';
 import { translate } from './i18n.js';
 import { detectDeviceLanguage, loadDemo, saveDemo } from './storage.js';
 
@@ -16,12 +17,9 @@ const buyerTabs = [
   {id: 'cart', label: 'Carrinho', icon: '▱'},
 ];
 
-const buyerPages = new Set(['saved', 'cart', 'orders', 'account']);
+const buyerPages = new Set(['saved', 'cart', 'orders', 'account', 'studio']);
 
-function buyerPageFromUrl() {
-  const page = new URLSearchParams(window.location.search).get('view');
-  return buyerPages.has(page) ? page : 'explore';
-}
+const isPlainClick = event => event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
 
 const emptyAccount = {user: null, seller: null, items: [], orders: []};
 
@@ -53,11 +51,22 @@ export default function App() {
   const [account, setAccount] = useState(emptyAccount);
   const [accountReady, setAccountReady] = useState(false);
   const [published, setPublished] = useState(null);
-  const serverRevision = useRef(0);
+  const [catalogStatus, setCatalogStatus] = useState('loading');
+  const accountRevision = useRef(0);
+  const catalogRevision = useRef(0);
+  const studioHeading = useRef(null);
+  const pendingStudioFocus = useRef(false);
   const [location, setLocation] = useState({country: 'BR', city: ''});
   const [category, setCategory] = useState('Todas');
   const [query, setQuery] = useState('');
-  const [buyerView, setBuyerView] = useState(buyerPageFromUrl);
+  const [buyerSearch, setBuyerSearch] = useState(() => window.location.search);
+  const [studioInfo, setStudioInfo] = useState(null);
+  const params = new URLSearchParams(buyerSearch);
+  const page = params.get('view');
+  const buyerView = buyerPages.has(page) ? page : 'explore';
+  const studio = buyerView === 'studio';
+  const key = studio ? params.get('studio') : null;
+  const sellerStudio = key?.startsWith('shop-');
   const [filters, setFilters] = useState(defaultFilters);
   const [view, setView] = useState(null);
   const [notice, setNotice] = useState('');
@@ -78,27 +87,36 @@ export default function App() {
   useEffect(() => {
     function restorePage() {
       setView(null);
-      setBuyerView(buyerPageFromUrl());
+      setBuyerSearch(window.location.search);
     }
     window.addEventListener('popstate', restorePage);
     return () => window.removeEventListener('popstate', restorePage);
   }, []);
 
+  const refreshStock = useCallback(async signal => {
+    const revision = ++catalogRevision.current;
+    setCatalogStatus(current => current === 'ready' ? current : 'loading');
+    try {
+      const listings = await requestApi('/listings', undefined, signal);
+      if (!signal?.aborted && revision === catalogRevision.current) {
+        setPublished(listings);
+        setCatalogStatus('ready');
+      }
+    } catch {
+      if (!signal?.aborted && revision === catalogRevision.current) setCatalogStatus('error');
+    }
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     async function refresh() {
-      const revision = ++serverRevision.current;
+      const revision = ++accountRevision.current;
+      refreshStock(controller.signal);
       try {
-        const [sellerAccount, listings] = await Promise.all([
-          requestApi('/account/session', undefined, controller.signal),
-          requestApi('/listings', undefined, controller.signal),
-        ]);
-        if (!controller.signal.aborted && revision === serverRevision.current) {
-          setAccount(sellerAccount);
-          setPublished(listings);
-        }
+        const session = await requestApi('/account/session', undefined, controller.signal);
+        if (!controller.signal.aborted && revision === accountRevision.current) setAccount(session);
       } catch {
-        // The sample catalog stays available while the local API is offline.
+        // Keep the current session if the server cannot refresh it.
       } finally {
         if (!controller.signal.aborted) setAccountReady(true);
       }
@@ -109,17 +127,24 @@ export default function App() {
       controller.abort();
       window.removeEventListener('focus', refresh);
     };
-  }, []);
+  }, [refreshStock]);
+
+  useEffect(() => {
+    if (!sellerStudio) return;
+    const controller = new AbortController();
+    requestApi('/studios/' + encodeURIComponent(key), undefined, controller.signal).then(profile => {
+      if (!controller.signal.aborted) setStudioInfo({key, profile});
+    }).catch(error => {
+      if (!controller.signal.aborted) setStudioInfo({key, error: error.message});
+    });
+    return () => controller.abort();
+  }, [key, sellerStudio, published]);
 
   function updateDemo(changes) {
     const next = {...demoRef.current, ...changes};
     demoRef.current = next;
     setDemo(next);
     return saveDemo(next);
-  }
-
-  if (new URLSearchParams(window.location.search).get('view') === 'mobile') {
-    return <MobilePreview text={text} />;
   }
 
   const exploring = buyerView === 'explore';
@@ -136,8 +161,9 @@ export default function App() {
   const cartCount = demo.cart.reduce((total, line) => total + line.quantity, 0);
   const needle = normalize(query.trim());
   const visibleItems = items.filter(item => {
+    if (studio) return studioKey(item) === key;
     if (buyerView === 'saved') return demo.favorites.includes(item.id);
-    if (!exploring) return false;
+    if (!exploring || remainingStock(item) === 0) return false;
     return item.country === country &&
       (!city || item.city === city) &&
       (category === 'Todas' || item.category === category) &&
@@ -145,6 +171,28 @@ export default function App() {
       (filters.max === '' || displayPrice(item, currency) <= Number(filters.max)) &&
       normalize([item.title, item.maker, text(item.category), item.city].join(' ')).includes(needle);
   });
+  const publicItem = studio && visibleItems.find(item => !item.legacy);
+  const loadedStudio = studioInfo?.key === key ? studioInfo : null;
+  const profile = studio && (loadedStudio?.profile ?? publicItem ?? visibleItems[0]);
+  const studioLoading = sellerStudio ? !loadedStudio : catalogStatus === 'loading';
+  const studioUnavailable = sellerStudio ? loadedStudio?.error && loadedStudio.error !== 'studio_unavailable'
+    : catalogStatus === 'error' && key;
+  const studioMessage = studioLoading ? 'Carregando ateliê…'
+    : studioUnavailable ? 'Não foi possível conectar ao servidor. Tente novamente.' : 'Ateliê não encontrado.';
+  const studioReady = Boolean(profile) || !studioLoading;
+
+  useEffect(() => {
+    if (!studio) {
+      pendingStudioFocus.current = false;
+      return;
+    }
+    if (!pendingStudioFocus.current || !studioReady) return;
+    const frame = requestAnimationFrame(() => {
+      pendingStudioFocus.current = false;
+      studioHeading.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [key, studio, studioReady]);
   if (exploring && filters.order !== 'default') {
     visibleItems.sort((first, second) => filters.order === 'low'
       ? first.price - second.price
@@ -172,13 +220,14 @@ export default function App() {
 
   function navigateBuyer(next) {
     const url = new URL(window.location.href);
+    url.searchParams.delete('studio');
     if (buyerPages.has(next)) url.searchParams.set('view', next);
     else url.searchParams.delete('view');
-    if (next !== buyerView) {
+    if (url.search !== window.location.search) {
       url.hash = '';
       window.history.pushState(null, '', url);
     }
-    setBuyerView(next);
+    setBuyerSearch(url.search);
   }
 
   function showCatalog(next) {
@@ -188,10 +237,20 @@ export default function App() {
   }
 
   function openAccount(event) {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!isPlainClick(event)) return;
     event.preventDefault();
     navigateBuyer('account');
     window.scrollTo(0, 0);
+  }
+
+  function openStudio(event) {
+    if (!isPlainClick(event)) return;
+    event.preventDefault();
+    setView(null);
+    pendingStudioFocus.current = true;
+    window.history.pushState(null, '', event.currentTarget.href);
+    setBuyerSearch(window.location.search);
+    requestAnimationFrame(() => window.scrollTo(0, 0));
   }
 
   function changeRole(role) {
@@ -229,8 +288,9 @@ export default function App() {
   }
 
   function finishSignIn(session, intent) {
-    serverRevision.current += 1;
+    accountRevision.current += 1;
     setAccount(session);
+    if (intent === 'review') return;
     if (intent === 'seller') {
       if (session.seller) changeRole('seller');
       else setView({type: 'shop-setup'});
@@ -246,7 +306,7 @@ export default function App() {
   async function saveShop(draft) {
     const editing = Boolean(account.seller?.shop);
     const session = await requestApi('/account/sell', draft);
-    serverRevision.current += 1;
+    accountRevision.current += 1;
     setAccount(session);
     changeRole('seller');
     if (!editing) setView({type: 'shop-opened'});
@@ -261,7 +321,7 @@ export default function App() {
   async function signOut() {
     try {
       const sellerAccount = await requestApi('/account/logout', {});
-      serverRevision.current += 1;
+      accountRevision.current += 1;
       setAccount(sellerAccount);
       if (buyerView === 'account') updateDemo({role: 'buyer'});
       else changeRole('buyer');
@@ -293,13 +353,6 @@ export default function App() {
       : demo.cart.filter(line => line.id !== id)});
   }
 
-  function refreshStock() {
-    const revision = ++serverRevision.current;
-    requestApi('/listings').then(listings => {
-      if (revision === serverRevision.current) setPublished(listings);
-    }).catch(() => {});
-  }
-
   async function placeOrder(draft) {
     let order;
     try {
@@ -321,7 +374,7 @@ export default function App() {
     try {
       const action = method === 'pickup' ? 'pickup' : 'ship';
       const {orders} = await requestApi('/seller/order-items/' + id + '/' + action, {});
-      serverRevision.current += 1;
+      accountRevision.current += 1;
       setAccount(current => ({...current, orders}));
     } catch (error) {
       setNotice(serverMessage(error));
@@ -330,8 +383,9 @@ export default function App() {
 
   async function editListing(id, changes) {
     const item = await requestApi('/seller/listings/' + id, changes, undefined, 'PATCH');
-    serverRevision.current += 1;
+    accountRevision.current += 1;
     setAccount(current => ({...current, items: current.items.map(previous => previous.id === item.id ? item : previous)}));
+    refreshStock();
     setPublished(current => {
       const catalog = current ?? seed;
       if (item.paused) return catalog.filter(previous => previous.id !== item.id);
@@ -351,10 +405,15 @@ export default function App() {
 
   async function publish(draft) {
     const item = await requestApi('/listings', draft);
-    serverRevision.current += 1;
+    accountRevision.current += 1;
+    refreshStock();
     setPublished(current => [item, ...(current ?? seed).filter(previous => previous.id !== item.id)]);
     setAccount(current => ({...current, items: [item, ...current.items.filter(previous => previous.id !== item.id)]}));
     setNotice('Peça publicada no catálogo de demonstração.');
+  }
+
+  if (new URLSearchParams(window.location.search).get('view') === 'mobile') {
+    return <MobilePreview text={text} />;
   }
 
   return (
@@ -445,7 +504,32 @@ export default function App() {
           key={account.user?.id ?? 'guest'} user={account.user} references={demo.orders} locale={locale} text={text}
           onSignIn={() => setView({type: 'login', intent: 'orders'})}
         />}
-        {!isSeller && (exploring || buyerView === 'saved') && <Catalog
+        {studio && <section className="studio-profile">
+          <a href="./" onClick={event => {
+            if (!isPlainClick(event)) return;
+            event.preventDefault();
+            showCatalog('explore');
+          }}>{text('Voltar ao catálogo')}</a>
+          {profile ? <>
+            <div className="studio-heading">
+              <h1 ref={studioHeading} tabIndex={-1}>{profile.maker}</h1>
+              {(loadedStudio?.profile || publicItem) && <StudioReviews key={key} studioId={key} maker={profile.maker}
+                user={account.user} locale={locale} text={text} onAuthenticate={authenticate} onGoogle={authenticateGoogle} />}
+            </div>
+            <p className="meta">{profile.shopCity ?? profile.city} · {countryName(profile.shopCountry ?? profile.country)}</p>
+            {profile.story && <><h2>{text('Sobre o ateliê')}</h2><p className="studio-story">{profile.story}</p></>}
+          </> : <h1 ref={studioHeading} tabIndex={-1}>{text(studioMessage)}</h1>}
+        </section>}
+        {studio && (profile || studioUnavailable) && catalogStatus !== 'ready' && (
+          <section aria-label={text('Peças do ateliê')}>
+            {catalogStatus === 'loading' ? <p role="status">{text('Carregando peças…')}</p> : <>
+              <p role="alert">{text('Não foi possível carregar as peças.')}</p>
+              <button type="button" className="secondary" onClick={() => refreshStock()}>{text('Tentar novamente')}</button>
+            </>}
+          </section>
+        )}
+        {!isSeller && (exploring || buyerView === 'saved' ||
+          (profile && (catalogStatus === 'ready' || (published && visibleItems.length)))) && <Catalog
           items={visibleItems} locale={locale} text={text} currency={currency} converted={converted}
           query={query} category={category} buyerView={buyerView} favorites={demo.favorites}
           onSearch={setQuery} onCategory={setCategory}
@@ -468,7 +552,7 @@ export default function App() {
         </button>
       </nav>}
 
-      <Dialogs
+      <Dialogs showStudioLink={!studio} onStudio={openStudio}
         view={view} location={isSeller ? sellerLocation : location} items={isSeller ? sellerItems : items}
         purchasable={purchasable} owned={owned} cartLines={cartLines}
         locale={locale} text={text} countryName={countryName} filters={filters} currency={currency}

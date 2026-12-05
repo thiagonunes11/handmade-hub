@@ -1,5 +1,6 @@
 import express from 'express';
 import { randomUUID } from 'node:crypto';
+import { mountReviews } from './reviews.js';
 import { mountAccounts } from './accounts.js';
 import { categories, countries } from '../src/catalog.js';
 import { fulfillmentFor, isPickupLocation } from '../src/commerce.js';
@@ -113,15 +114,14 @@ export async function createApi(env = process.env) {
   const db = await openDatabase(mode, env);
   const demoCatalog = openDemoCatalog(db, mode);
   const orders = createOrders(db, demoCatalog);
-  const listings = 'SELECT l.id, l.payload, s.account_id AS shop_id, s.name AS shop_name, s.story AS shop_story, ' +
+  const listings = 'SELECT l.id, l.payload, l.seller_id, s.account_id AS shop_id, s.name AS shop_name, s.story AS shop_story, ' +
     's.city AS shop_city, s.country AS shop_country FROM handmade.listings AS l LEFT JOIN handmade.shops AS s ON s.account_id = l.seller_id';
   const shopFor = id => db.one('SELECT name, country, city, story FROM handmade.shops WHERE account_id = $1', [id]);
   const listing = row => {
-    const item = {...JSON.parse(row.payload), id: row.id};
+    const item = {...JSON.parse(row.payload), id: row.id, shopId: row.seller_id};
     if (row.shop_id) {
       item.maker = row.shop_name;
       item.story = row.shop_story;
-      item.shopId = row.shop_id;
       item.shopCity = row.shop_city;
       item.shopCountry = row.shop_country;
     }
@@ -223,10 +223,11 @@ export async function createApi(env = process.env) {
       throw error;
     }
     const availableStock = item.fulfillment.mode === 'ready' ? item.fulfillment.stock : null;
-    const shopInfo = shop ? {shopId: request.seller.id, shopCity: shop.city, shopCountry: shop.country} : {};
-    response.status(201).json(images.resolve({...item, ...shopInfo, availableStock}));
+    const shopInfo = shop ? {shopCity: shop.city, shopCountry: shop.country} : {};
+    response.status(201).json(images.resolve({...item, ...shopInfo, shopId: request.seller.id, availableStock}));
   });
 
+  mountReviews(app, db, demoCatalog, shopFor);
   orders.mount(app);
 
   app.use((request, response) => response.status(404).json({error: 'not_found'}));
