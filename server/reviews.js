@@ -1,16 +1,33 @@
 import { randomUUID } from 'node:crypto';
 import { studioKey } from '../src/catalog.js';
 
-// Resolve identity from a public listing so a renamed shop keeps its reviews.
-export function mountReviews(app, db, demoCatalog) {
-  const route = '/listings/:id/studio-reviews';
+export function mountReviews(app, db, demoCatalog, shopFor) {
+  const route = '/studios/:key';
   async function resolveStudio(request, response, next) {
-    const {id} = request.params;
-    const row = await db.one('SELECT l.payload, s.account_id AS shop_id FROM handmade.listings l ' +
-      'LEFT JOIN handmade.shops s ON s.account_id = l.seller_id WHERE l.id = $1', [id]);
-    const item = row ? {...JSON.parse(row.payload), shopId: row.shop_id} : await demoCatalog.find(db, id);
-    if (!item || item.paused) return response.status(404).json({error: 'listing_unavailable'});
-    request.studio = studioKey(item);
+    const {key} = request.params;
+    let profile;
+    if (/^shop-[a-f0-9-]{36}$/i.test(key)) {
+      const sellerId = key.slice(5);
+      const shop = await shopFor(sellerId);
+      if (shop) {
+        profile = {maker: shop.name, story: shop.story, city: shop.city, country: shop.country};
+      } else {
+        const row = await db.one('SELECT payload FROM handmade.listings WHERE seller_id = $1 ORDER BY created DESC, id LIMIT 1', [sellerId]);
+        if (row) {
+          const {maker, story, city, country} = JSON.parse(row.payload);
+          profile = {maker, story, city, country};
+        }
+      }
+    } else if (key.startsWith('maker-')) {
+      const demo = (await demoCatalog.list()).find(item => studioKey(item) === key);
+      if (demo) {
+        const {maker, story, city, country} = demo;
+        profile = {maker, story, city, country};
+      }
+    }
+    if (!profile) return response.status(404).json({error: 'studio_unavailable'});
+    request.studio = key;
+    request.studioProfile = profile;
     next();
   }
 
@@ -25,8 +42,9 @@ export function mountReviews(app, db, demoCatalog) {
     });
   }
 
-  app.get(route, resolveStudio, reviews);
-  app.put(route, resolveStudio, async (request, response, next) => {
+  app.get(route, resolveStudio, (request, response) => response.json(request.studioProfile));
+  app.get(route + '/reviews', resolveStudio, reviews);
+  app.put(route + '/reviews', resolveStudio, async (request, response, next) => {
     if (!request.account) return response.status(401).json({error: 'account_login_required'});
     const {stars, author, comment} = request.body ?? {};
     if (typeof stars !== 'number' || !Number.isInteger(stars * 2) || stars < 0.5 || stars > 5 ||

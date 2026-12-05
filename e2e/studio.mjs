@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -45,10 +46,10 @@ async function openPage(t, locale, width) {
 }
 
 for (const width of [390, 1440]) {
-  for (const [locale, sold, add, link] of [
-    ['pt-BR', 'Esgotado', 'Adicionar ao carrinho', 'Ver ateliê'],
-    ['en', 'Sold out', 'Add to cart', 'View studio'],
-    ['es', 'Agotado', 'Añadir al carrito', 'Ver taller'],
+  for (const [locale, sold, add, link, category] of [
+    ['pt-BR', 'Esgotado', 'Adicionar ao carrinho', 'Ver ateliê', 'Crochê'],
+    ['en', 'Sold out', 'Add to cart', 'View studio', 'Crochet'],
+    ['es', 'Agotado', 'Añadir al carrito', 'Ver taller', 'Crochet'],
   ]) {
     test('vitrine, estoque, salvos e carrinho em ' + locale + ' a ' + width + ' px', async t => {
       const page = await openPage(t, locale, width);
@@ -57,11 +58,32 @@ for (const width of [390, 1440]) {
       const arpoador = page.locator('.item-open').filter({hasText: 'Arpoador'});
       await arpoador.waitFor();
       await ipanema.waitFor({state: 'detached'});
+      await page.locator('.location').click();
+      await page.locator('dialog select[name="city"]').selectOption('Rio de Janeiro');
+      await page.locator('dialog button[type="submit"]').click();
+      await page.locator('.filter-button').click();
+      await page.locator('dialog input[type="number"]').first().fill('10');
+      await page.locator('dialog button[type="submit"]').click();
+      const search = page.getByRole('searchbox');
+      await search.fill('Arpoador');
+      const crochet = page.getByRole('button', {name: category, exact: true});
+      await crochet.click();
       await arpoador.click();
       await page.getByRole('link', {name: link}).click();
       assert.equal(page.url(), origin + studio);
+      await page.locator('.studio-profile a').click();
+      await search.waitFor();
+      assert.equal(await search.inputValue(), 'Arpoador');
+      assert.equal(await crochet.getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.locator('.location-label').innerText(), 'Rio de Janeiro, BR');
+      await page.locator('.filter-button').click();
+      assert.equal(await page.locator('dialog input[type="number"]').first().inputValue(), '10');
+      await page.keyboard.press('Escape');
       await page.goBack();
+      assert.equal(page.url(), origin + studio);
       await page.goForward();
+      assert.equal(await search.inputValue(), 'Arpoador');
+      await page.goBack();
       await page.reload();
       await ipanema.getByText(sold, {exact: true}).waitFor();
       await ipanema.locator('.heart').click();
@@ -130,7 +152,7 @@ test('link da loja mantém perfil e avaliações após renomear e separa o ateli
   }});
   assert.equal(response.status(), 201);
   const item = await response.json();
-  const review = await request.put('/api/listings/' + item.id + '/studio-reviews', {data: {
+  const review = await request.put('/api/studios/shop-' + item.shopId + '/reviews', {data: {
     stars: 3, author: 'Conta de teste', comment: 'Avaliação da loja cadastrada',
   }});
   assert.equal(review.status(), 200);
@@ -148,7 +170,56 @@ test('link da loja mantém perfil e avaliações após renomear e separa o ateli
   await guest.getByText('Nova história').waitFor();
   await guest.locator('.studio-rating').click();
   await guest.getByText('Avaliação da loja cadastrada').waitFor();
+  assert.equal((await request.patch('/api/seller/listings/' + item.id, {data: {paused: true}})).status(), 200);
+  await guest.goto(share);
+  await guest.getByRole('heading', {name: 'Loja renomeada'}).waitFor();
+  await guest.getByText('Este ateliê ainda não tem peças na vitrine.').waitFor();
+  await guest.locator('.studio-rating').click();
+  await guest.getByText('Avaliação da loja cadastrada').waitFor();
   await guest.goto(studio);
   await guest.getByRole('heading', {name: 'Trama Carioca'}).waitFor();
   assert.equal(await guest.locator('.item-open').filter({hasText: item.title}).count(), 0);
+});
+
+test('vendedores antigos homônimos têm páginas e avaliações próprias antes e depois de abrir loja', async t => {
+  const seller = await openPage(t, 'pt-BR', 1440);
+  const other = await openPage(t, 'pt-BR', 1440);
+  const shop = {maker: 'Trama Carioca', country: 'BR', city: 'Rio de Janeiro', story: 'História legada'};
+  const db = new DatabaseSync(join(directory, 'test.sqlite'));
+  t.after(() => db.close());
+  async function publishLegacy(client, title, email) {
+    const registration = await client.post('/api/account/register', {data: {email, password: randomUUID()}});
+    assert.equal(registration.status(), 200);
+    const {user} = await registration.json();
+    db.prepare('UPDATE account_profiles SET can_sell = 1 WHERE account_id = ?').run(user.id);
+    const listing = await client.post('/api/listings', {data: {
+      ...shop, title, description: '', price: 20, category: 'Crochê', image: 'data:image/png;base64,iVBORw0KGgo=',
+    }});
+    assert.equal(listing.status(), 201);
+    const piece = await listing.json();
+    assert.equal(piece.shopId, user.id);
+    return piece;
+  }
+
+  const first = await publishLegacy(seller.request, 'Primeira peça legada', 'legado1@example.test');
+  const second = await publishLegacy(other.request, 'Segunda peça legada', 'legado2@example.test');
+  const reviews = item => '/api/studios/shop-' + item.shopId + '/reviews';
+  const save = await other.request.put(reviews(first), {data: {stars: 4, author: 'Pessoa compradora', comment: 'Avaliação legada'}});
+  assert.equal(save.status(), 200);
+  const guest = await openPage(t, 'pt-BR', 390);
+  await guest.goto('/');
+  await guest.locator('.item-open').filter({hasText: first.title}).click();
+  await guest.getByRole('link', {name: 'Ver ateliê'}).click();
+  const share = guest.url();
+  await guest.locator('.studio-rating').filter({hasText: '★ 4 (1)'}).waitFor();
+  assert.equal(await guest.locator('.item-open').count(), 1);
+  const unrelated = await guest.request.get(reviews(second));
+  assert.deepEqual(await unrelated.json(), {average: null, reviews: []});
+  const demo = await guest.request.get('/api/studios/maker-BR-Trama%20Carioca/reviews');
+  assert.equal((await demo.json()).reviews.some(review => review.comment === 'Avaliação legada'), false);
+  const opened = await seller.request.post('/api/account/sell', {data: {...shop, name: 'Loja do primeiro vendedor', handmade: true}});
+  assert.equal(opened.status(), 200);
+  await guest.goto(share);
+  await guest.getByRole('heading', {name: 'Loja do primeiro vendedor'}).waitFor();
+  await guest.locator('.studio-rating').filter({hasText: '★ 4 (1)'}).waitFor();
 });

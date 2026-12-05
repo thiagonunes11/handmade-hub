@@ -17,6 +17,7 @@ export default function Catalog({ items, locale, text, currency, converted, quer
   const titles = {explore: 'Peças perto de você', saved: 'Peças salvas', studio: 'Peças do ateliê'};
   const emptyMessages = {
     explore: 'Nenhuma peça encontrada com esses filtros.',
+    studio: 'Este ateliê ainda não tem peças na vitrine.',
     saved: 'Toque no coração de uma peça para salvá-la.',
   };
   return (

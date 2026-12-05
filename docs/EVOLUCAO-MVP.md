@@ -55,6 +55,8 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 
 - Na prévia local, uma peça esgotada saiu de Explorar e permaneceu no ateliê e em Salvos com o aviso de estoque e sem o botão de compra. O detalhe aberto no ateliê omitiu o link de volta à própria loja. A compra de outra peça disponível foi verificada até a adição ao carrinho. Os percursos passaram em 390 e 1440 px nos três idiomas.
 
+- A vitrine usa o ID do vendedor para anúncios persistidos, inclusive os anteriores à abertura formal da loja. O perfil e as avaliações continuam acessíveis quando todos os anúncios estão pausados. A navegação interna preserva busca, cidade, categoria e filtros ao voltar ao catálogo.
+
 - O link **Ver ateliê** abre uma página compartilhável com o perfil e as peças públicas da loja. Na prévia local com SQLite isolado, foram concluídos seis pedidos de visitante no Chromium, em 1440 e 390 px, em português, inglês e espanhol. Também foram conferidos histórico, recarga, chave inválida, perfil renomeado, separação de loja e artesão demo homônimos, prazo de produção, anúncios pausados, estoque esgotado e bloqueios de compra de peças próprias e legadas.
 
 - Os fluxos de compra com conta e como visitante, histórico em outra sessão, privacidade dos pedidos, abertura de loja, primeiro anúncio, estoque e envio foram exercitados no navegador com bancos isolados.

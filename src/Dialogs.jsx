@@ -302,7 +302,7 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
   </>;
 }
 
-export default function Dialogs({ showStudioLink, view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, onView, onLocation, onPublish, onEdit, onAdd, onOrder, onOrders, onFilters, onAuthenticate, onGoogle, account, onSignOut, onSell, onSaveShop }) {
+export default function Dialogs({ showStudioLink, onStudio, view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, onView, onLocation, onPublish, onEdit, onAdd, onOrder, onOrders, onFilters, onAuthenticate, onGoogle, account, onSignOut, onSell, onSaveShop }) {
   const dialogRef = useRef(null);
   const close = () => dialogRef.current.close();
   const isOpen = Boolean(view);
@@ -383,7 +383,8 @@ export default function Dialogs({ showStudioLink, view, location, items, purchas
         onAdd={(product, personalization) => { if (onAdd(product, personalization)) close(); }}
       />
       {showStudioLink && <div className="actions">
-        <a className="secondary studio-link" href={'?view=studio&studio=' + encodeURIComponent(studioKey(item))}>
+        <a className="secondary studio-link" href={'?view=studio&studio=' + encodeURIComponent(studioKey(item))}
+          onClick={onStudio}>
           {text('Ver ateliê')}
         </a>
       </div>}

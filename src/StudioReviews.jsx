@@ -37,13 +37,13 @@ function ReviewForm({mine, locale, text, onSave}) {
   </form>;
 }
 
-export default function StudioReviews({item, user, locale, text, onAuthenticate, onGoogle}) {
+export default function StudioReviews({studioId, maker, user, locale, text, onAuthenticate, onGoogle}) {
   const dialog = useRef(null);
   const [open, setOpen] = useState(false);
   const [login, setLogin] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
-  const path = '/listings/' + encodeURIComponent(item.id) + '/studio-reviews';
+  const path = '/studios/' + encodeURIComponent(studioId) + '/reviews';
   const userId = user?.id;
   useEffect(() => {
     let controller;
@@ -93,7 +93,7 @@ export default function StudioReviews({item, user, locale, text, onAuthenticate,
       <button className="close" type="button" aria-label={text('Fechar')} onClick={() => dialog.current.close()}>×</button>
       {open && <>
         <h2 id="reviews-title">{text('Avaliações do ateliê')}</h2>
-        <p>{item.maker}{score && <> · ★ {rating}</>}</p>
+        <p>{maker}{score && <> · ★ {rating}</>}</p>
         {error ? <p role="alert">{text(error)}</p> : !data ? <p role="status">{text('Carregando avaliações…')}</p> : <>
           {!data.reviews.length && <p>{text('Este ateliê ainda não recebeu avaliações.')}</p>}
           <ul className="studio-reviews">{data.reviews.map(review => <li key={review.id}>

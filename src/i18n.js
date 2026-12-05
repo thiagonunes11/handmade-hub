@@ -188,6 +188,7 @@ const translations = {
   "Aplicar filtros": ["Apply filters", "Aplicar filtros"],
   "O valor máximo deve ser igual ou maior que o mínimo.": ["Maximum price must be at least the minimum.", "El máximo debe ser igual o mayor que el mínimo."],
   "Sobre o ateliê": ["About the studio", "Sobre el taller"],
+  "Este ateliê ainda não tem peças na vitrine.": ["This studio has no items on display yet.", "Este taller aún no tiene piezas en su catálogo."],
   "Peças do ateliê": ["Items from the studio", "Piezas del taller"],
   "Descrição e história do ateliê (opcional)": ["Description and studio story (optional)", "Descripción e historia del taller (opcional)"],
   "Descrição da peça": ["Item description", "Descripción de la pieza"],

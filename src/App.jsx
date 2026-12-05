@@ -19,10 +19,7 @@ const buyerTabs = [
 
 const buyerPages = new Set(['saved', 'cart', 'orders', 'account', 'studio']);
 
-function buyerPageFromUrl() {
-  const page = new URLSearchParams(window.location.search).get('view');
-  return buyerPages.has(page) ? page : 'explore';
-}
+const isPlainClick = event => event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
 
 const emptyAccount = {user: null, seller: null, items: [], orders: []};
 
@@ -58,7 +55,14 @@ export default function App() {
   const [location, setLocation] = useState({country: 'BR', city: ''});
   const [category, setCategory] = useState('Todas');
   const [query, setQuery] = useState('');
-  const [buyerView, setBuyerView] = useState(buyerPageFromUrl);
+  const [buyerSearch, setBuyerSearch] = useState(() => window.location.search);
+  const [studioInfo, setStudioInfo] = useState(null);
+  const params = new URLSearchParams(buyerSearch);
+  const page = params.get('view');
+  const buyerView = buyerPages.has(page) ? page : 'explore';
+  const studio = buyerView === 'studio';
+  const key = studio ? params.get('studio') : null;
+  const sellerStudio = key?.startsWith('shop-');
   const [filters, setFilters] = useState(defaultFilters);
   const [view, setView] = useState(null);
   const [notice, setNotice] = useState('');
@@ -79,7 +83,7 @@ export default function App() {
   useEffect(() => {
     function restorePage() {
       setView(null);
-      setBuyerView(buyerPageFromUrl());
+      setBuyerSearch(window.location.search);
     }
     window.addEventListener('popstate', restorePage);
     return () => window.removeEventListener('popstate', restorePage);
@@ -112,6 +116,17 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!sellerStudio) return;
+    const controller = new AbortController();
+    requestApi('/studios/' + encodeURIComponent(key), undefined, controller.signal).then(profile => {
+      if (!controller.signal.aborted) setStudioInfo({key, profile});
+    }).catch(error => {
+      if (!controller.signal.aborted) setStudioInfo({key, error: error.message});
+    });
+    return () => controller.abort();
+  }, [key, sellerStudio, published]);
+
   function updateDemo(changes) {
     const next = {...demoRef.current, ...changes};
     demoRef.current = next;
@@ -136,8 +151,6 @@ export default function App() {
   const cartLines = demo.cart.map(line => ({...line, item: items.find(item => item.id === line.id && !item.legacy)}));
   const cartCount = demo.cart.reduce((total, line) => total + line.quantity, 0);
   const needle = normalize(query.trim());
-  const studio = buyerView === 'studio';
-  const key = studio && new URLSearchParams(window.location.search).get('studio');
   const visibleItems = items.filter(item => {
     if (studio) return studioKey(item) === key;
     if (buyerView === 'saved') return demo.favorites.includes(item.id);
@@ -150,7 +163,11 @@ export default function App() {
       normalize([item.title, item.maker, text(item.category), item.city].join(' ')).includes(needle);
   });
   const publicItem = studio && visibleItems.find(item => !item.legacy);
-  const profile = studio && (publicItem || visibleItems[0]);
+  const loadedStudio = studioInfo?.key === key ? studioInfo : null;
+  const profile = studio && (loadedStudio?.profile ?? publicItem ?? visibleItems[0]);
+  const studioMessage = (sellerStudio ? !loadedStudio : !accountReady) ? 'Carregando ateliê…'
+    : (sellerStudio ? loadedStudio.error !== 'studio_unavailable' : !published && key)
+      ? 'Não foi possível conectar ao servidor. Tente novamente.' : 'Ateliê não encontrado.';
   if (exploring && filters.order !== 'default') {
     visibleItems.sort((first, second) => filters.order === 'low'
       ? first.price - second.price
@@ -181,11 +198,11 @@ export default function App() {
     url.searchParams.delete('studio');
     if (buyerPages.has(next)) url.searchParams.set('view', next);
     else url.searchParams.delete('view');
-    if (next !== buyerView) {
+    if (url.search !== window.location.search) {
       url.hash = '';
       window.history.pushState(null, '', url);
     }
-    setBuyerView(next);
+    setBuyerSearch(url.search);
   }
 
   function showCatalog(next) {
@@ -195,10 +212,19 @@ export default function App() {
   }
 
   function openAccount(event) {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!isPlainClick(event)) return;
     event.preventDefault();
     navigateBuyer('account');
     window.scrollTo(0, 0);
+  }
+
+  function openStudio(event) {
+    if (!isPlainClick(event)) return;
+    event.preventDefault();
+    setView(null);
+    window.history.pushState(null, '', event.currentTarget.href);
+    setBuyerSearch(window.location.search);
+    requestAnimationFrame(() => window.scrollTo(0, 0));
   }
 
   function changeRole(role) {
@@ -455,19 +481,19 @@ export default function App() {
         />}
         {studio && <section className="studio-profile">
           <a href="./" onClick={event => {
-            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            if (!isPlainClick(event)) return;
             event.preventDefault();
             showCatalog('explore');
           }}>{text('Voltar ao catálogo')}</a>
           {profile ? <>
             <div className="studio-heading">
               <h1>{profile.maker}</h1>
-              {publicItem && <StudioReviews key={key} item={publicItem}
+              {(loadedStudio?.profile || publicItem) && <StudioReviews key={key} studioId={key} maker={profile.maker}
                 user={account.user} locale={locale} text={text} onAuthenticate={authenticate} onGoogle={authenticateGoogle} />}
             </div>
             <p className="meta">{profile.shopCity ?? profile.city} · {countryName(profile.shopCountry ?? profile.country)}</p>
             {profile.story && <><h2>{text('Sobre o ateliê')}</h2><p className="studio-story">{profile.story}</p></>}
-          </> : <h1>{text(!accountReady ? 'Carregando ateliê…' : !published && key ? 'Não foi possível conectar ao servidor. Tente novamente.' : 'Ateliê não encontrado.')}</h1>}
+          </> : <h1>{text(studioMessage)}</h1>}
         </section>}
         {!isSeller && (exploring || buyerView === 'saved' || profile) && <Catalog
           items={visibleItems} locale={locale} text={text} currency={currency} converted={converted}
@@ -492,7 +518,7 @@ export default function App() {
         </button>
       </nav>}
 
-      <Dialogs showStudioLink={!studio}
+      <Dialogs showStudioLink={!studio} onStudio={openStudio}
         view={view} location={isSeller ? sellerLocation : location} items={isSeller ? sellerItems : items}
         purchasable={purchasable} owned={owned} cartLines={cartLines}
         locale={locale} text={text} countryName={countryName} filters={filters} currency={currency}
