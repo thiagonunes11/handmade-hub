@@ -68,9 +68,12 @@ for (const width of [390, 1440]) {
       await search.fill('Arpoador');
       const crochet = page.getByRole('button', {name: category, exact: true});
       await crochet.click();
-      await arpoador.click();
-      await page.getByRole('link', {name: link}).click();
+      await arpoador.press('Enter');
+      await page.getByRole('link', {name: link}).press('Enter');
       assert.equal(page.url(), origin + studio);
+      await page.waitForFunction(() => document.activeElement === document.querySelector('.studio-heading h1'));
+      await page.keyboard.press('Tab');
+      assert(await page.locator('.studio-rating').evaluate(button => button === document.activeElement));
       await page.locator('.studio-profile a').click();
       await search.waitFor();
       assert.equal(await search.inputValue(), 'Arpoador');
@@ -110,10 +113,21 @@ for (const width of [390, 1440]) {
 test('publicação e edição de avaliação atualizam o total e a média em outra sessão', async t => {
   const guest = await openPage(t, 'pt-BR', 390);
   await guest.clock.install();
+  const registration = await guest.request.post('/api/account/register', {data: {
+    email: 'leitora@example.test', password: randomUUID(),
+  }});
+  assert.equal(registration.status(), 200);
   await guest.goto(studio);
   const badge = guest.locator('.studio-rating');
-  await badge.filter({hasText: '(0)'}).waitFor();
+  await badge.filter({hasText: '(0)'}).click();
+  const draftName = guest.getByLabel('Nome público');
+  const draftComment = guest.getByLabel('Comentário (opcional)');
+  const draftStars = guest.getByRole('radio', {name: '3 / 5', exact: true});
+  await draftName.fill('Nome em edição');
+  await draftComment.fill('Comentário em edição');
+  await draftStars.check();
   const author = await openPage(t, 'pt-BR', 1440);
+  await author.clock.install();
   await author.goto(studio);
   await author.locator('.studio-rating').click();
   await author.getByRole('button', {name: 'Entrar para avaliar'}).click();
@@ -127,12 +141,36 @@ test('publicação e edição de avaliação atualizam o total e a média em out
   await author.getByRole('button', {name: 'Salvar avaliação'}).click();
   await author.locator('.studio-reviews li').getByText('Gostei da trama.').waitFor();
   await guest.clock.fastForward(31000);
-  await badge.filter({hasText: '★ 4,5 (1)'}).waitFor();
-  await author.getByRole('radio', {name: '5 / 5', exact: true}).check();
-  await author.getByLabel('Comentário (opcional)').fill('Avaliação editada');
-  await author.getByRole('button', {name: 'Salvar avaliação'}).click();
-  await author.locator('.studio-reviews li').getByText('Avaliação editada').waitFor();
-  await badge.click();
+  await guest.locator('.studio-reviews li').getByText('Gostei da trama.').waitFor();
+  assert.equal(await draftName.inputValue(), 'Nome em edição');
+  assert.equal(await draftComment.inputValue(), 'Comentário em edição');
+  assert(await draftStars.isChecked());
+  const reviewsPath = '/api/studios/maker-BR-Trama%20Carioca/reviews';
+  const captured = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await author.route('**' + reviewsPath, async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const oldResult = await route.fetch();
+    captured.resolve();
+    await release.promise;
+    await route.fulfill({response: oldResult});
+  });
+  await author.clock.fastForward(31000);
+  await captured.promise;
+  const delayedResponse = author.waitForResponse(response =>
+    response.url().endsWith(reviewsPath) && response.request().method() === 'GET');
+  try {
+    await author.getByRole('radio', {name: '5 / 5', exact: true}).check();
+    await author.getByLabel('Comentário (opcional)').fill('Avaliação editada');
+    await author.getByRole('button', {name: 'Salvar avaliação'}).click();
+    await author.locator('.studio-reviews li').getByText('Avaliação editada').waitFor();
+  } finally {
+    release.resolve();
+  }
+  await (await delayedResponse).finished();
+  await author.clock.runFor(100);
+  assert.match(await author.locator('.studio-reviews li').innerText(), /Avaliação editada/);
+  await guest.clock.fastForward(31000);
   await guest.locator('.studio-reviews li').getByText('Avaliação editada').waitFor();
   assert.equal(await guest.locator('.studio-reviews li').count(), 1);
   await guest.keyboard.press('Escape');
@@ -163,6 +201,35 @@ test('link da loja mantém perfil e avaliações após renomear e separa o ateli
   const share = guest.url();
   assert(share.includes('shop-' + item.shopId));
   await guest.locator('.studio-rating').filter({hasText: '★ 3 (1)'}).waitFor();
+  for (const width of [390, 1440]) {
+    for (const [locale, loading, error, retry, empty] of [
+      ['pt-BR', 'Carregando peças…', 'Não foi possível carregar as peças.', 'Tentar novamente', 'Este ateliê ainda não tem peças na vitrine.'],
+      ['en', 'Loading items…', 'Could not load the items.', 'Try again', 'This studio has no items on display yet.'],
+      ['es', 'Cargando piezas…', 'No se pudieron cargar las piezas.', 'Volver a intentar', 'Este taller aún no tiene piezas en su catálogo.'],
+    ]) {
+      const visitor = await openPage(t, locale, width);
+      const failure = Promise.withResolvers();
+      await visitor.route('**/api/listings', async route => {
+        await failure.promise;
+        await route.fulfill({status: 503, json: {error: 'server_error'}});
+      }, {times: 1});
+      try {
+        await visitor.goto(share);
+        await visitor.getByRole('heading', {name: shop.name, exact: true}).waitFor();
+        await visitor.getByText(loading).waitFor();
+        assert.equal(await visitor.getByText(empty).count(), 0);
+      } finally {
+        failure.resolve();
+      }
+      await visitor.getByRole('alert').getByText(error).waitFor();
+      assert.equal(await visitor.getByText(empty).count(), 0);
+      await visitor.locator('.studio-rating').filter({hasText: '★ 3 (1)'}).waitFor();
+      await visitor.getByRole('button', {name: retry, exact: true}).click();
+      await visitor.locator('.item-open').filter({hasText: item.title}).waitFor();
+      assert.equal(visitor.url(), share);
+      assert.equal(await visitor.getByText(error).count(), 0);
+    }
+  }
   assert.equal(await guest.locator('.item-open').count(), 1);
   assert.equal((await request.post('/api/account/sell', {data: {...shop, name: 'Loja renomeada', story: 'Nova história'}})).status(), 200);
   await guest.goto(share);

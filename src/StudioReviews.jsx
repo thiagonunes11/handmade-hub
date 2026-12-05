@@ -39,6 +39,7 @@ function ReviewForm({mine, locale, text, onSave}) {
 
 export default function StudioReviews({studioId, maker, user, locale, text, onAuthenticate, onGoogle}) {
   const dialog = useRef(null);
+  const reviewRevision = useRef(0);
   const [open, setOpen] = useState(false);
   const [login, setLogin] = useState(false);
   const [result, setResult] = useState(null);
@@ -51,21 +52,21 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
       controller?.abort();
       const request = new AbortController();
       controller = request;
+      const revision = reviewRevision.current;
       try {
         const data = await requestApi(path, undefined, request.signal);
-        if (!request.signal.aborted) {
+        if (!request.signal.aborted && revision === reviewRevision.current) {
           setResult({data, userId});
           setError('');
         }
       } catch (failure) {
-        if (!request.signal.aborted) setError(serverMessage(failure));
+        if (!request.signal.aborted && revision === reviewRevision.current) setError(serverMessage(failure));
       }
     }
     function refreshVisible() {
       if (!document.hidden) refresh();
     }
     refresh();
-    if (open) return () => controller.abort();
     const timer = window.setInterval(refreshVisible, 30000);
     document.addEventListener('visibilitychange', refreshVisible);
     return () => {
@@ -79,8 +80,14 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
   const rating = (score ?? '—') + (data ? ' (' + data.reviews.length.toLocaleString(locale) + ')' : '');
   const mine = data?.reviews.find(review => review.mine);
   async function save(draft) {
-    const updated = await requestApi(path, draft, undefined, 'PUT');
-    setResult({data: updated, userId});
+    reviewRevision.current += 1;
+    try {
+      const updated = await requestApi(path, draft, undefined, 'PUT');
+      setResult({data: updated, userId});
+      setError('');
+    } finally {
+      reviewRevision.current += 1;
+    }
   }
 
   return <>
@@ -94,7 +101,9 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
       {open && <>
         <h2 id="reviews-title">{text('Avaliações do ateliê')}</h2>
         <p>{maker}{score && <> · ★ {rating}</>}</p>
-        {error ? <p role="alert">{text(error)}</p> : !data ? <p role="status">{text('Carregando avaliações…')}</p> : <>
+        {error && <p role="alert">{text(error)}</p>}
+        {!data && !error && <p role="status">{text('Carregando avaliações…')}</p>}
+        {data && <>
           {!data.reviews.length && <p>{text('Este ateliê ainda não recebeu avaliações.')}</p>}
           <ul className="studio-reviews">{data.reviews.map(review => <li key={review.id}>
             <strong>{review.author}</strong> <span>★ {review.stars.toLocaleString(locale)} / 5</span>
