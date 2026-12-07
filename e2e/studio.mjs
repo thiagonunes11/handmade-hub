@@ -1,0 +1,685 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import express from 'express';
+import { chromium } from 'playwright';
+import { createApi } from '../server/api.js';
+
+let directory, api, server, browser, origin;
+const studio = '/?view=studio&studio=maker-BR-Trama%20Carioca';
+
+before(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'handmade-studio-'));
+  api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: join(directory, 'test.sqlite'), HANDMADE_TRUST_PROXY: '1'});
+  server = express().use('/api', api.app).use(express.static('dist')).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  origin = 'http://127.0.0.1:' + server.address().port;
+  browser = await chromium.launch();
+  const order = await fetch(origin + '/api/orders', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      id: randomUUID(), token: randomBytes(32).toString('hex'), country: 'BR',
+      address: {name: 'Visitante', street: 'Rua Um, 2', city: 'Rio de Janeiro', postalCode: '20000-000'},
+      items: [{id: '2', quantity: 1, personalization: ''}],
+    }),
+  });
+  assert.equal(order.status, 201);
+});
+
+after(async () => {
+  await browser?.close();
+  await server?.[Symbol.asyncDispose]();
+  await api?.close();
+  if (directory) await rm(directory, {recursive: true, force: true});
+});
+
+async function openPage(t, locale, width, extraHTTPHeaders) {
+  const page = await browser.newPage({baseURL: origin, locale, viewport: {width, height: 850}, extraHTTPHeaders});
+  t.after(() => page.context().close());
+  page.setDefaultTimeout(8000);
+  return page;
+}
+
+for (const width of [390, 1440]) {
+  for (const [locale, sold, add, link, category] of [
+    ['pt-BR', 'Esgotado', 'Adicionar ao carrinho', 'Ver ateliê', 'Crochê'],
+    ['en', 'Sold out', 'Add to cart', 'View studio', 'Crochet'],
+    ['es', 'Agotado', 'Añadir al carrito', 'Ver taller', 'Crochet'],
+  ]) {
+    test('vitrine, estoque, salvos e carrinho em ' + locale + ' a ' + width + ' px', async t => {
+      const page = await openPage(t, locale, width);
+      await page.goto('/');
+      const ipanema = page.locator('article').filter({hasText: 'Ipanema'});
+      const arpoador = page.locator('.item-open').filter({hasText: 'Arpoador'});
+      await arpoador.waitFor();
+      await ipanema.waitFor({state: 'detached'});
+      await page.locator('.location').click();
+      await page.locator('dialog select[name="city"]').selectOption('Rio de Janeiro');
+      await page.locator('dialog button[type="submit"]').click();
+      await page.locator('.filter-button').click();
+      await page.locator('dialog input[type="number"]').first().fill('10');
+      await page.locator('dialog button[type="submit"]').click();
+      const search = page.getByRole('searchbox');
+      await search.fill('Arpoador');
+      const crochet = page.getByRole('button', {name: category, exact: true});
+      await crochet.click();
+      await arpoador.press('Enter');
+      await page.getByRole('link', {name: link}).press('Enter');
+      assert.equal(page.url(), origin + studio);
+      await page.waitForFunction(() => document.activeElement === document.querySelector('.studio-heading h1'));
+      await page.keyboard.press('Tab');
+      assert(await page.locator('.studio-rating').evaluate(button => button === document.activeElement));
+      await page.locator('.studio-profile a').click();
+      await search.waitFor();
+      assert.equal(await search.inputValue(), 'Arpoador');
+      assert.equal(await crochet.getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.locator('.location-label').innerText(), 'Rio de Janeiro, BR');
+      await page.locator('.filter-button').click();
+      assert.equal(await page.locator('dialog input[type="number"]').first().inputValue(), '10');
+      await page.keyboard.press('Escape');
+      await page.goBack();
+      assert.equal(page.url(), origin + studio);
+      await page.goForward();
+      assert.equal(await search.inputValue(), 'Arpoador');
+      await page.goBack();
+      await page.reload();
+      await ipanema.getByText(sold, {exact: true}).waitFor();
+      await ipanema.locator('.heart').click();
+      await ipanema.locator('.item-open').click();
+      await page.locator('dialog').getByText(sold, {exact: true}).waitFor();
+      assert.equal(await page.getByRole('button', {name: add}).count(), 0);
+      assert.equal(await page.getByRole('link', {name: link}).count(), 0);
+      await page.keyboard.press('Escape');
+      await arpoador.click();
+      assert.equal(await page.getByRole('link', {name: link}).count(), 0);
+      await page.getByRole('button', {name: add}).click();
+      await page.goto('/?view=cart');
+      await page.locator('.commerce-card').filter({hasText: 'Arpoador'}).waitFor();
+      await page.goto('/?view=saved');
+      await ipanema.getByText(sold, {exact: true}).waitFor();
+      await page.goto('/?view=studio&studio=invalid');
+      await page.locator('.studio-profile h1').waitFor();
+      await page.locator('.studio-profile a').click();
+      await page.getByRole('searchbox').waitFor();
+    });
+  }
+}
+
+test('publicação e edição de avaliação atualizam o total e a média em outra sessão', async t => {
+  const guest = await openPage(t, 'pt-BR', 390);
+  await guest.clock.install();
+  const registration = await guest.request.post('/api/account/register', {data: {
+    email: 'leitora@example.test', password: randomUUID(),
+  }});
+  assert.equal(registration.status(), 200);
+  await guest.goto(studio);
+  const badge = guest.locator('.studio-rating');
+  await badge.filter({hasText: '(0)'}).click();
+  const draftName = guest.getByLabel('Nome público');
+  const draftComment = guest.getByLabel('Comentário (opcional)');
+  const draftStars = guest.getByRole('radio', {name: '3 / 5', exact: true});
+  await draftName.fill('Nome em edição');
+  await draftComment.fill('Comentário em edição');
+  await draftStars.check();
+  const author = await openPage(t, 'pt-BR', 1440);
+  await author.clock.install();
+  await author.goto(studio);
+  await author.locator('.studio-rating').click();
+  await author.getByRole('button', {name: 'Entrar para avaliar'}).click();
+  await author.getByRole('button', {name: 'Criar conta'}).click();
+  await author.getByLabel('E-mail').fill('compradora@example.test');
+  await author.getByLabel('Senha', {exact: true}).fill(randomUUID());
+  await author.getByRole('button', {name: 'Criar conta'}).click();
+  await author.getByRole('radio', {name: '4,5 / 5', exact: true}).check();
+  await author.getByLabel('Nome público').fill('Compradora');
+  await author.getByLabel('Comentário (opcional)').fill('Gostei da trama.');
+  await author.getByRole('button', {name: 'Salvar avaliação'}).click();
+  await author.locator('.studio-reviews li').getByText('Gostei da trama.').waitFor();
+  await guest.clock.fastForward(31000);
+  await guest.locator('.studio-reviews li').getByText('Gostei da trama.').waitFor();
+  assert.equal(await draftName.inputValue(), 'Nome em edição');
+  assert.equal(await draftComment.inputValue(), 'Comentário em edição');
+  assert(await draftStars.isChecked());
+  const reviewsPath = '/api/studios/maker-BR-Trama%20Carioca/reviews';
+  const captured = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await author.route('**' + reviewsPath, async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const oldResult = await route.fetch();
+    captured.resolve();
+    await release.promise;
+    await route.fulfill({response: oldResult});
+  });
+  await author.clock.fastForward(31000);
+  await captured.promise;
+  const delayedResponse = author.waitForResponse(response =>
+    response.url().endsWith(reviewsPath) && response.request().method() === 'GET');
+  try {
+    await author.getByRole('radio', {name: '5 / 5', exact: true}).check();
+    await author.getByLabel('Comentário (opcional)').fill('Avaliação editada');
+    await author.getByRole('button', {name: 'Salvar avaliação'}).click();
+    await author.locator('.studio-reviews li').getByText('Avaliação editada').waitFor();
+  } finally {
+    release.resolve();
+  }
+  await (await delayedResponse).finished();
+  await author.clock.runFor(100);
+  assert.match(await author.locator('.studio-reviews li').innerText(), /Avaliação editada/);
+  await guest.clock.fastForward(31000);
+  await guest.locator('.studio-reviews li').getByText('Avaliação editada').waitFor();
+  assert.equal(await guest.locator('.studio-reviews li').count(), 1);
+  await guest.keyboard.press('Escape');
+  await badge.filter({hasText: '★ 5 (1)'}).waitFor();
+});
+
+test('link da loja mantém perfil e avaliações após renomear e separa o ateliê demo homônimo', async t => {
+  const page = await openPage(t, 'pt-BR', 390);
+  const request = page.request;
+  const shop = {name: 'Trama Carioca', country: 'BR', city: 'João Pessoa', story: 'Nossa história', handmade: true};
+  const account = await request.post('/api/account/register', {data: {email: 'atelier@example.test', password: randomUUID()}});
+  assert.equal(account.status(), 200);
+  assert.equal((await request.post('/api/account/sell', {data: shop})).status(), 200);
+  const response = await request.post('/api/listings', {data: {
+    ...shop, title: 'Peça da loja cadastrada', description: '', price: 18, category: 'Crochê',
+    image: 'data:image/png;base64,iVBORw0KGgo=', fulfillment: {mode: 'ready', stock: 1},
+  }});
+  assert.equal(response.status(), 201);
+  const item = await response.json();
+  const review = await request.put('/api/studios/shop-' + item.shopId + '/reviews', {data: {
+    stars: 3, author: 'Conta de teste', comment: 'Avaliação da loja cadastrada',
+  }});
+  assert.equal(review.status(), 200);
+  const guest = await openPage(t, 'pt-BR', 390);
+  await guest.goto('/');
+  await guest.locator('.item-open').filter({hasText: item.title}).click();
+  await guest.getByRole('link', {name: 'Ver ateliê'}).click();
+  const share = guest.url();
+  assert(share.includes('shop-' + item.shopId));
+  await guest.locator('.studio-rating').filter({hasText: '★ 3 (1)'}).waitFor();
+  for (const width of [390, 1440]) {
+    for (const [locale, loading, error, retry, empty] of [
+      ['pt-BR', 'Carregando peças…', 'Não foi possível carregar as peças.', 'Tentar novamente', 'Este ateliê ainda não tem peças na vitrine.'],
+      ['en', 'Loading items…', 'Could not load the items.', 'Try again', 'This studio has no items on display yet.'],
+      ['es', 'Cargando piezas…', 'No se pudieron cargar las piezas.', 'Volver a intentar', 'Este taller aún no tiene piezas en su catálogo.'],
+    ]) {
+      const visitor = await openPage(t, locale, width);
+      const failure = Promise.withResolvers();
+      await visitor.route('**/api/listings', async route => {
+        await failure.promise;
+        await route.fulfill({status: 503, json: {error: 'server_error'}});
+      }, {times: 3});
+      try {
+        await visitor.goto(share);
+        await visitor.getByRole('heading', {name: shop.name, exact: true}).waitFor();
+        await visitor.getByText(loading).waitFor();
+        assert.equal(await visitor.getByText(empty).count(), 0);
+      } finally {
+        failure.resolve();
+      }
+      await visitor.getByRole('alert').getByText(error).waitFor();
+      assert.equal(await visitor.getByText(empty).count(), 0);
+      await visitor.locator('.studio-rating').filter({hasText: '★ 3 (1)'}).waitFor();
+      await visitor.getByRole('button', {name: retry, exact: true}).click();
+      await visitor.locator('.item-open').filter({hasText: item.title}).waitFor();
+      assert.equal(visitor.url(), share);
+      assert.equal(await visitor.getByText(error).count(), 0);
+    }
+  }
+  assert.equal(await guest.locator('.item-open').count(), 1);
+  assert.equal((await request.post('/api/account/sell', {data: {...shop, name: 'Loja renomeada', story: 'Nova história'}})).status(), 200);
+  await guest.goto(share);
+  await guest.getByRole('heading', {name: 'Loja renomeada'}).waitFor();
+  await guest.getByText('Nova história').waitFor();
+  await guest.locator('.studio-rating').click();
+  await guest.getByText('Avaliação da loja cadastrada').waitFor();
+  assert.equal((await request.patch('/api/seller/listings/' + item.id, {data: {paused: true}})).status(), 200);
+  await guest.goto(share);
+  await guest.getByRole('heading', {name: 'Loja renomeada'}).waitFor();
+  await guest.getByText('Este ateliê ainda não tem peças na vitrine.').waitFor();
+  await guest.locator('.studio-rating').click();
+  await guest.getByText('Avaliação da loja cadastrada').waitFor();
+  await page.goto(share);
+  await page.getByText('Este ateliê ainda não tem peças na vitrine.').waitFor();
+  await page.locator('.studio-rating').click();
+  const comment = page.getByLabel('Comentário (opcional)');
+  await comment.fill('Rascunho durante a atualização');
+  const profilePath = '**/api/studios/shop-' + item.shopId;
+  await page.route(profilePath, route => route.fulfill({status: 503, json: {error: 'server_error'}}), {times: 1});
+  const recovered = page.waitForResponse(response => response.url().endsWith('/api/studios/shop-' + item.shopId) && response.ok());
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await recovered;
+  assert.equal(await comment.inputValue(), 'Rascunho durante a atualização');
+  assert.equal(await page.getByRole('button', {name: 'Tentar novamente', includeHidden: true}).count(), 0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('heading', {name: 'Loja renomeada'}).waitFor();
+  await guest.goto(studio);
+  await guest.getByRole('heading', {name: 'Trama Carioca'}).waitFor();
+  assert.equal(await guest.locator('.item-open').filter({hasText: item.title}).count(), 0);
+});
+
+test('vendedores antigos homônimos têm páginas e avaliações próprias antes e depois de abrir loja', async t => {
+  const seller = await openPage(t, 'pt-BR', 1440);
+  const other = await openPage(t, 'pt-BR', 1440);
+  const shop = {maker: 'Trama Carioca', country: 'BR', city: 'Rio de Janeiro', story: 'História legada'};
+  const db = new DatabaseSync(join(directory, 'test.sqlite'));
+  t.after(() => db.close());
+  async function publishLegacy(client, title, email) {
+    const registration = await client.post('/api/account/register', {data: {email, password: randomUUID()}});
+    assert.equal(registration.status(), 200);
+    const {user} = await registration.json();
+    db.prepare('UPDATE account_profiles SET can_sell = 1 WHERE account_id = ?').run(user.id);
+    const listing = await client.post('/api/listings', {data: {
+      ...shop, title, description: '', price: 20, category: 'Crochê', image: 'data:image/png;base64,iVBORw0KGgo=',
+    }});
+    assert.equal(listing.status(), 201);
+    const piece = await listing.json();
+    assert.equal(piece.shopId, user.id);
+    return piece;
+  }
+
+  const first = await publishLegacy(seller.request, 'Primeira peça legada', 'legado1@example.test');
+  const second = await publishLegacy(other.request, 'Segunda peça legada', 'legado2@example.test');
+  const reviews = item => '/api/studios/shop-' + item.shopId + '/reviews';
+  const save = await other.request.put(reviews(first), {data: {stars: 4, author: 'Pessoa compradora', comment: 'Avaliação legada'}});
+  assert.equal(save.status(), 200);
+  const guest = await openPage(t, 'pt-BR', 390);
+  await guest.goto('/');
+  await guest.locator('.item-open').filter({hasText: first.title}).click();
+  await guest.getByRole('link', {name: 'Ver ateliê'}).click();
+  const share = guest.url();
+  await guest.locator('.studio-rating').filter({hasText: '★ 4 (1)'}).waitFor();
+  assert.equal(await guest.locator('.item-open').count(), 1);
+  const unrelated = await guest.request.get(reviews(second));
+  assert.deepEqual(await unrelated.json(), {average: null, reviews: []});
+  const demo = await guest.request.get('/api/studios/maker-BR-Trama%20Carioca/reviews');
+  assert.equal((await demo.json()).reviews.some(review => review.comment === 'Avaliação legada'), false);
+  const opened = await seller.request.post('/api/account/sell', {data: {...shop, name: 'Loja do primeiro vendedor', handmade: true}});
+  assert.equal(opened.status(), 200);
+  await guest.goto(share);
+  await guest.getByRole('heading', {name: 'Loja do primeiro vendedor'}).waitFor();
+  await guest.locator('.studio-rating').filter({hasText: '★ 4 (1)'}).waitFor();
+});
+
+test('ateliê salvo no navegador abre localmente e respeita o histórico', async t => {
+  const page = await openPage(t, 'pt-BR', 390);
+  const sample = (await (await page.request.get('/api/listings')).json())[0];
+  const local = {...sample, id: 'local-1', maker: 'Ateliê local', title: 'Peça local', translations: null};
+  await page.addInitScript(item => localStorage.setItem('handmade-hub-demo-v1',
+    JSON.stringify({items: [item], favorites: [item.id]})), local);
+  await page.route('**/api/listings', route => route.fulfill({status: 503, json: {error: 'server_error'}}));
+  await page.goto('/?view=saved');
+  await page.locator('.item-open').click();
+  const dialog = page.getByRole('dialog');
+  assert.equal(await dialog.getByRole('link', {name: 'Ver ateliê'}).count(), 0);
+  await dialog.getByRole('button', {name: 'Ver ateliê'}).click();
+  const heading = page.getByRole('heading', {name: local.maker, exact: true});
+  await heading.waitFor();
+  await page.locator('.item-open').filter({hasText: local.title}).waitFor();
+  assert.equal(page.url(), origin + '/?view=saved');
+  await page.goBack();
+  await page.locator('.item-open').waitFor();
+  assert.equal(await heading.count(), 0);
+  await page.goForward();
+  await heading.waitFor();
+});
+
+async function createStudio(request, name) {
+  const signup = await request.post('/api/account/register', {data: {
+    email: randomUUID() + '@example.test', password: randomUUID(),
+  }});
+  assert.equal(signup.status(), 200);
+  const {user} = await signup.json();
+  const shop = {name, country: 'BR', city: 'João Pessoa', story: '', handmade: true};
+  assert.equal((await request.post('/api/account/sell', {data: shop})).status(), 200);
+  return {path: '/api/studios/shop-' + user.id, url: '/?view=studio&studio=shop-' + user.id};
+}
+
+test('resposta atrasada de A preserva o perfil e as avaliações de B', async t => {
+  const page = await openPage(t, 'pt-BR', 390);
+  const seller = await openPage(t, 'pt-BR', 1440);
+  const a = await createStudio(seller.request, 'Cerâmica Aurora');
+  const b = await createStudio(page.request, 'Bordados Brisa');
+  const listing = await seller.request.post('/api/listings', {data: {
+    country: 'BR', city: 'João Pessoa', handmade: true, title: 'Vaso Aurora', description: '', price: 18, category: 'Cerâmica',
+    image: 'data:image/png;base64,iVBORw0KGgo=', fulfillment: {mode: 'ready', stock: 1},
+  }});
+  assert.equal(listing.status(), 201);
+  for (const [shop, comment] of [[a, 'Comentário da Aurora'], [b, 'Comentário da Brisa']]) {
+    assert.equal((await page.request.put(shop.path + '/reviews', {data: {
+      author: 'Visitante', stars: 4, comment,
+    }})).status(), 200);
+  }
+  await page.goto(b.url);
+  const heading = page.getByRole('heading', {name: 'Bordados Brisa', exact: true});
+  await heading.waitFor();
+  await page.getByRole('link', {name: 'Voltar ao catálogo'}).click();
+  await page.locator('.item-open').filter({hasText: 'Vaso Aurora'}).click();
+  await page.getByRole('link', {name: 'Ver ateliê'}).click();
+  await page.locator('.studio-rating').click();
+  const comment = page.getByLabel('Comentário (opcional)');
+  await comment.fill('Rascunho exclusivo da Aurora');
+  const release = Promise.withResolvers();
+  const delivered = Promise.withResolvers();
+  await page.route('**' + a.path, async route => {
+    try {
+      const response = await route.fetch();
+      await release.promise;
+      await route.fulfill({response});
+    } finally {
+      delivered.resolve();
+    }
+  });
+  const writePath = a.path + '/reviews';
+  await page.route('**' + writePath, async route => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const response = await route.fetch();
+    await release.promise;
+    await route.fulfill({response});
+  });
+  const write = page.waitForRequest(request => request.url().endsWith(writePath) && request.method() === 'PUT');
+  const saved = page.waitForResponse(response => response.url().endsWith(writePath) && response.request().method() === 'PUT');
+  await page.getByRole('button', {name: 'Salvar avaliação'}).click();
+  await write;
+  const pending = page.waitForRequest('**' + a.path);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  try {
+    await pending;
+    await page.goBack();
+    await page.getByRole('searchbox').waitFor();
+    await page.goBack();
+    await heading.waitFor();
+    await page.locator('.studio-rating').click();
+    await page.getByRole('listitem').getByText('Comentário da Brisa', {exact: true}).waitFor();
+  } finally {
+    release.resolve();
+  }
+  await delivered.promise;
+  await (await saved).finished();
+  assert.equal((await (await page.request.get(writePath)).json()).reviews[0].comment, 'Rascunho exclusivo da Aurora');
+  assert.equal(await comment.inputValue(), 'Comentário da Brisa');
+  assert.equal(await page.getByText('Comentário da Aurora', {exact: true}).count(), 0);
+  await page.keyboard.press('Escape');
+  assert.equal(await heading.count(), 1);
+  assert.equal(page.url(), origin + b.url);
+});
+
+test('primeira visita recupera perfil e peças e só oferece nova tentativa após falha persistente', async t => {
+  const page = await openPage(t, 'pt-BR', 1440);
+  const shop = await createStudio(page.request, 'Ateliê sem peças');
+  const retry = page.getByRole('button', {name: 'Tentar novamente', exact: true});
+  const empty = page.getByText('Este ateliê ainda não tem peças na vitrine.');
+  const heading = page.getByRole('heading', {name: 'Ateliê sem peças'});
+  for (const [profileFailures, itemFailures] of [[1, 2], [3, 0], [0, 3], [3, 3]]) {
+    const paths = [shop.path, '/api/listings'];
+    const failures = [profileFailures, itemFailures];
+    const calls = [0, 0];
+    for (const [i, path] of paths.entries()) {
+      await page.route('**' + path, route => {
+        calls[i]++;
+        return calls[i] <= failures[i]
+          ? route.fulfill({status: 503, body: 'Service unavailable'})
+          : route.continue();
+      });
+    }
+    await page.goto(shop.url);
+    assert.equal(await retry.count(), 0);
+    if (failures.includes(3)) {
+      if (profileFailures === 3 && itemFailures === 3) await page.getByText('Não foi possível carregar o ateliê.').waitFor();
+      await retry.waitFor();
+      assert.equal(await retry.count(), 1);
+      assert.deepEqual(calls, failures.map(n => Math.min(3, n + 1)));
+      await retry.click();
+    }
+    await heading.waitFor();
+    await empty.waitFor();
+    assert.equal(await retry.count(), 0);
+    assert.deepEqual(calls, failures.map(n => n + 1));
+    for (const path of paths) await page.unroute('**' + path);
+  }
+});
+
+test('perfil inexistente encerra a consulta imediatamente', async t => {
+  const page = await openPage(t, 'pt-BR', 390);
+  const key = 'shop-' + randomUUID();
+  let requests = 0;
+  page.on('request', request => { if (request.url().endsWith('/api/studios/' + key)) requests++; });
+  await page.goto('/?view=studio&studio=' + key);
+  await page.getByRole('heading', {name: 'Ateliê não encontrado.'}).waitFor();
+  assert.equal(await page.getByRole('button', {name: 'Tentar novamente'}).count(), 0);
+  assert.equal(requests, 1);
+});
+
+test('503 vazio na primeira visita permite recuperar o perfil após três tentativas', async t => {
+  const page = await openPage(t, 'pt-BR', 390);
+  const shop = await createStudio(page.request, 'Ateliê do primeiro acesso');
+  // A resposta sintética preserva statusText vazio, como ocorre em HTTP/2.
+  await page.addInitScript(path => {
+    const fetch = window.fetch.bind(window);
+    let failures = 0;
+    window.fetch = (url, options) => {
+      if (url === path && ++failures <= 3) return Promise.resolve(new Response(null, {status: 503}));
+      return fetch(url, options);
+    };
+  }, shop.path);
+  await page.goto(shop.url);
+  await page.getByRole('heading', {name: 'Não foi possível carregar o perfil.'}).waitFor();
+  await page.getByRole('button', {name: 'Tentar novamente'}).click();
+  await page.getByRole('heading', {name: 'Ateliê do primeiro acesso'}).waitFor();
+});
+
+test('falha persistente com o rascunho aberto conserva texto e nota', async t => {
+  const page = await openPage(t, 'pt-BR', 390);
+  const shop = await createStudio(page.request, 'Ateliê do rascunho');
+  await page.goto(shop.url);
+  await page.locator('.studio-rating').click();
+  const dialog = page.getByRole('dialog');
+  const comment = dialog.getByLabel('Comentário (opcional)');
+  const stars = dialog.getByRole('radio', {name: '4,5 / 5', exact: true});
+  await comment.fill('A textura da cerâmica ficou linda.');
+  await stars.check();
+  let attempts = 0;
+  await page.route('**' + shop.path, route => {
+    attempts++;
+    return route.fulfill({status: 503, body: ''});
+  });
+  const exhausted = page.waitForResponse(response =>
+    response.url().endsWith(shop.path) && response.status() === 503 && attempts === 3);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await (await exhausted).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(attempts, 3);
+  assert(await dialog.isVisible());
+  assert.equal(await comment.inputValue(), 'A textura da cerâmica ficou linda.');
+  assert(await stars.isChecked());
+});
+
+for (const failFirst of [false, true]) {
+  const outcome = failFirst ? 'falha' : 'sucesso';
+  test('fechar e reabrir durante o envio mantém uma única gravação até ' + outcome, async t => {
+    const page = await openPage(t, 'pt-BR', failFirst ? 390 : 1440);
+    const shop = await createStudio(page.request, 'Ateliê do envio com ' + outcome);
+    const path = shop.path + '/reviews';
+    const release = Promise.withResolvers();
+    const first = page.waitForRequest(request => request.url().endsWith(path) && request.method() === 'PUT');
+    let writes = 0;
+    await page.route('**' + path, async route => {
+      if (route.request().method() !== 'PUT' || ++writes !== 1) return route.continue();
+      const response = failFirst ? null : await route.fetch();
+      await release.promise;
+      return response ? route.fulfill({response}) : route.fulfill({status: 503, body: ''});
+    });
+    await page.goto(shop.url);
+    const badge = page.locator('.studio-rating');
+    await badge.click();
+    const save = page.getByRole('button', {name: 'Salvar avaliação'});
+    const author = page.getByLabel('Nome público');
+    const comment = page.getByLabel('Comentário (opcional)');
+    const stars = page.getByRole('radio', {name: '4,5 / 5', exact: true});
+    await author.fill('Pessoa de teste');
+    await comment.fill('Primeira versão');
+    await stars.check();
+    try {
+      await save.click();
+      await first;
+      await page.keyboard.press('Escape');
+      await badge.click();
+      await save.waitFor();
+      assert(await save.isDisabled());
+      assert.equal(await author.inputValue(), 'Pessoa de teste');
+      assert.equal(await comment.inputValue(), 'Primeira versão');
+      assert(await stars.isChecked());
+      // Exercita também a guarda do manipulador, independentemente do botão.
+      await save.evaluate(button => button.form.requestSubmit());
+    } finally {
+      release.resolve();
+    }
+    const feedback = failFirst ? 'Não foi possível conectar ao servidor. Tente novamente.' : 'Avaliação salva.';
+    await page.getByRole('status').getByText(feedback).waitFor();
+    assert.equal(writes, 1);
+    assert(await save.isEnabled());
+    assert.equal(await comment.inputValue(), 'Primeira versão');
+    assert(await stars.isChecked());
+    await comment.fill('Segunda versão');
+    await page.getByRole('radio', {name: '5 / 5', exact: true}).check();
+    await save.click();
+    await page.getByRole('listitem').getByText('Segunda versão').waitFor();
+    assert.equal(writes, 2);
+    const {reviews, average} = await (await page.request.get(path)).json();
+    assert.equal(reviews.length, 1);
+    assert.equal(reviews[0].comment, 'Segunda versão');
+    assert.equal(average, 5);
+  });
+}
+
+test('envio concluído com o formulário fechado reabre com a avaliação salva em outra sessão', async t => {
+  // Outro endereço de origem evita o limite de autenticação já consumido pelos testes anteriores.
+  const network = {'X-Forwarded-For': '203.0.113.7'};
+  const page = await openPage(t, 'pt-BR', 390, network);
+  const shop = await createStudio(page.request, 'Ateliê de duas sessões');
+  const path = shop.path + '/reviews';
+  const credentials = {email: randomUUID() + '@example.test', password: randomUUID()};
+  assert.equal((await page.request.post('/api/account/register', {data: credentials})).status(), 200);
+  const other = await openPage(t, 'pt-BR', 1440, network);
+  assert.equal((await other.request.post('/api/account/login', {data: credentials})).status(), 200);
+  const release = Promise.withResolvers();
+  const delivered = Promise.withResolvers();
+  await page.route('**' + path, async route => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const response = await route.fetch();
+    await release.promise;
+    await route.fulfill({response});
+    delivered.resolve();
+  });
+  await page.goto(shop.url);
+  const badge = page.locator('.studio-rating');
+  await badge.click();
+  const author = page.getByLabel('Nome público');
+  const comment = page.getByLabel('Comentário (opcional)');
+  await author.fill('Compradora');
+  await comment.fill('Inicial');
+  await page.getByRole('radio', {name: '3 / 5', exact: true}).check();
+  const saved = page.waitForResponse(response => response.url().endsWith(path) && response.request().method() === 'PUT');
+  await page.getByRole('button', {name: 'Salvar avaliação'}).click();
+  await page.keyboard.press('Escape');
+  release.resolve();
+  await delivered.promise;
+  await (await saved).finished();
+  await page.unroute('**' + path);
+  await badge.filter({hasText: '★ 3 (1)'}).waitFor();
+  const update = await other.request.put(path, {data: {stars: 5, author: 'Compradora', comment: 'Editado na outra sessão'}});
+  assert.equal(update.status(), 200);
+  const updated = await update.json();
+  assert.equal(updated.average, 5);
+  assert.equal(updated.reviews[0].comment, 'Editado na outra sessão');
+  await badge.click();
+  await page.getByRole('listitem').getByText('Editado na outra sessão').waitFor();
+  assert.equal(await comment.inputValue(), 'Editado na outra sessão');
+  assert(await page.getByRole('radio', {name: '5 / 5', exact: true}).isChecked());
+  await comment.fill('Só o comentário mudou');
+  await page.getByRole('button', {name: 'Salvar avaliação'}).click();
+  await page.getByRole('listitem').getByText('Só o comentário mudou').waitFor();
+  const {reviews, average} = await (await page.request.get(path)).json();
+  assert.equal(reviews.length, 1);
+  assert.equal(reviews[0].stars, 5);
+  assert.equal(average, 5);
+});
+
+test('fechar depois de uma falha já exibida conserva o rascunho para reenviar', async t => {
+  const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.8'});
+  const shop = await createStudio(page.request, 'Ateliê da falha exibida');
+  const path = shop.path + '/reviews';
+  let writes = 0;
+  await page.route('**' + path, route => route.request().method() === 'PUT' && ++writes === 1
+    ? route.fulfill({status: 503, body: ''}) : route.continue());
+  await page.goto(shop.url);
+  const badge = page.locator('.studio-rating');
+  await badge.click();
+  const comment = page.getByLabel('Comentário (opcional)');
+  const stars = page.getByRole('radio', {name: '3,5 / 5', exact: true});
+  await page.getByLabel('Nome público').fill('Pessoa de teste');
+  await comment.fill('Rascunho depois da falha');
+  await stars.check();
+  await page.getByRole('button', {name: 'Salvar avaliação'}).click();
+  await page.getByRole('status').getByText('Não foi possível conectar ao servidor. Tente novamente.').waitFor();
+  await page.keyboard.press('Escape');
+  await badge.click();
+  await page.getByRole('status').getByText('Não foi possível conectar ao servidor. Tente novamente.').waitFor();
+  assert.equal(await comment.inputValue(), 'Rascunho depois da falha');
+  assert(await stars.isChecked());
+  await page.getByRole('button', {name: 'Salvar avaliação'}).click();
+  await page.getByRole('listitem').getByText('Rascunho depois da falha').waitFor();
+  assert.equal(writes, 2);
+  const {reviews, average} = await (await page.request.get(path)).json();
+  assert.equal(reviews.length, 1);
+  assert.equal(average, 3.5);
+});
+
+test('rascunho após falha não sobrescreve sem aviso a avaliação salva em outra sessão', async t => {
+  const network = {'X-Forwarded-For': '203.0.113.9'};
+  const page = await openPage(t, 'pt-BR', 1440, network);
+  const shop = await createStudio(page.request, 'Ateliê do conflito');
+  const path = shop.path + '/reviews';
+  const credentials = {email: randomUUID() + '@example.test', password: randomUUID()};
+  assert.equal((await page.request.post('/api/account/register', {data: credentials})).status(), 200);
+  const other = await openPage(t, 'pt-BR', 390, network);
+  assert.equal((await other.request.post('/api/account/login', {data: credentials})).status(), 200);
+  let writes = 0;
+  await page.route('**' + path, route => route.request().method() === 'PUT' && ++writes === 1
+    ? route.fulfill({status: 503, body: ''}) : route.continue());
+  await page.goto(shop.url);
+  const badge = page.locator('.studio-rating');
+  await badge.click();
+  const comment = page.getByLabel('Comentário (opcional)');
+  const stars = page.getByRole('radio', {name: '2 / 5', exact: true});
+  const save = page.getByRole('button', {name: 'Salvar avaliação'});
+  await page.getByLabel('Nome público').fill('Compradora');
+  await comment.fill('Rascunho antigo');
+  await stars.check();
+  await save.click();
+  await page.getByRole('status').getByText('Não foi possível conectar ao servidor. Tente novamente.').waitFor();
+  await page.keyboard.press('Escape');
+  const update = await other.request.put(path, {data: {stars: 5, author: 'Compradora', comment: 'Novo da sessão B'}});
+  assert.equal(update.status(), 200);
+  await badge.click();
+  await page.getByRole('listitem').getByText('Novo da sessão B').waitFor();
+  assert.equal(await comment.inputValue(), 'Rascunho antigo');
+  await save.click();
+  await page.getByRole('status').getByText('Sua avaliação foi alterada em outra sessão.', {exact: false}).waitFor();
+  assert.equal(writes, 2);
+  let current = await (await page.request.get(path)).json();
+  assert.equal(current.reviews[0].stars, 5);
+  assert.equal(current.reviews[0].comment, 'Novo da sessão B');
+  assert.equal(await comment.inputValue(), 'Rascunho antigo');
+  assert(await stars.isChecked());
+  await save.click();
+  await page.getByRole('status').getByText('Avaliação salva.').waitFor();
+  current = await (await page.request.get(path)).json();
+  assert.equal(current.reviews.length, 1);
+  assert.equal(current.reviews[0].stars, 2);
+  assert.equal(current.reviews[0].comment, 'Rascunho antigo');
+});

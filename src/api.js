@@ -5,9 +5,35 @@ export async function requestApi(path, body, signal, method = 'POST') {
     body: JSON.stringify(body),
     signal,
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error);
-  return data;
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw Object.assign(new Error(data?.error || response.statusText), {status: response.status, data});
+  }
+  return response.json();
+}
+
+// Only repeat reads. A checkout or review submission must never be replayed here.
+export async function readWithRetry(path, signal) {
+  for (const delay of [500, 1500]) {
+    try {
+      return await requestApi(path, undefined, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof TypeError || [408, 500, 502, 503, 504].includes(error.status))) throw error;
+    }
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', cancel);
+        resolve();
+      }, delay);
+      function cancel() {
+        clearTimeout(timer);
+        reject(signal.reason);
+      }
+      signal.addEventListener('abort', cancel, {once: true});
+    });
+  }
+  return requestApi(path, undefined, signal);
 }
 
 export async function getOrder(reference, signal) {
@@ -27,6 +53,8 @@ export function serverMessage(error) {
     google_account_conflict: 'Este e-mail já tem uma conta. Entre com e-mail e senha.',
     email_exists: 'Já existe uma conta para esse e-mail.',
     account_login_required: 'Entre na sua conta para continuar.',
+    invalid_review: 'Confira a nota, o nome e o comentário.',
+    review_conflict: 'Sua avaliação foi alterada em outra sessão. Confira a versão atual na lista e salve de novo para substituí-la.',
     invalid_shop: 'Confira o nome e a localização da loja.',
     shop_name_taken: 'Esse nome de loja já está em uso. Escolha outro.',
     seller_terms_required: 'Confirme que você vende peças feitas por você.',

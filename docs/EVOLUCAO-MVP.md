@@ -51,6 +51,16 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 
 ## Validação e limites do MVP
 
+- A página pública do ateliê mostra a média e a quantidade de avaliações ao lado do nome. No navegador, a primeira avaliação aumentou a contagem em outra sessão aberta e a edição manteve o total. Visitantes podem ler os comentários e cada conta pode publicar e editar uma avaliação em incrementos de meia estrela. Na prévia SQLite, três contas de demonstração avaliaram a Trama Carioca com 4, 4,5 e 5 estrelas. A média de 4,5 e os três comentários foram conferidos em 390 e 1440 px nos três idiomas. O cadastro, a edição e a leitura em outra sessão foram exercitados em um banco de teste separado.
+
+- Na prévia local, uma peça esgotada saiu de Explorar e permaneceu no ateliê e em Salvos com o aviso de estoque e sem o botão de compra. O detalhe aberto no ateliê omitiu o link de volta à própria loja. A compra de outra peça disponível foi verificada até a adição ao carrinho. Os percursos passaram em 390 e 1440 px nos três idiomas.
+
+- A página do ateliê mostra estados separados para carregamento, erro e vitrine vazia. O botão de nova tentativa atualiza as peças sem recarregar o perfil. O modal de avaliações atualiza os comentários em outra sessão sem perder o rascunho, e o link **Ver ateliê** leva o foco do teclado ao título.
+
+- A vitrine usa o ID do vendedor para anúncios persistidos, inclusive os anteriores à abertura formal da loja. O perfil e as avaliações continuam acessíveis quando todos os anúncios estão pausados. A navegação interna preserva busca, cidade, categoria e filtros ao voltar ao catálogo.
+
+- O link **Ver ateliê** abre uma página compartilhável com o perfil e as peças públicas da loja. Na prévia local com SQLite isolado, foram concluídos seis pedidos de visitante no Chromium, em 1440 e 390 px, em português, inglês e espanhol. Também foram conferidos histórico, recarga, chave inválida, perfil renomeado, separação de loja e artesão demo homônimos, prazo de produção, anúncios pausados, estoque esgotado e bloqueios de compra de peças próprias e legadas.
+
 - Os fluxos de compra com conta e como visitante, histórico em outra sessão, privacidade dos pedidos, abertura de loja, primeiro anúncio, estoque e envio foram exercitados no navegador com bancos isolados.
 - A página de conta do desktop foi exercitada em português, inglês e espanhol. O teste percorreu cadastro, pedidos, acesso à abertura de loja, saída, atualização da página e histórico do navegador. O botão Conta no celular manteve o fluxo existente.
 - O build e a prévia local do piloto foram executados com Node.js 24 e SQLite isolado. No navegador, foram verificados o login do vendedor, a publicação, a edição após recarregar, o estoque `1 → 0 → 3 → 1`, a pausa e a reativação, a retirada de visitante em 390 px, a conclusão no painel e o envio tradicional. O painel e a edição foram conferidos em português, inglês e espanhol. As chamadas à API verificaram pedidos de conta, rejeição de retirada em item inelegível, preservação das instruções já registradas, prazo e taxa de personalização, propriedade do anúncio e bloqueio de origem cruzada nos quatro métodos de escrita.
@@ -58,6 +68,17 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 - A prévia do Vite foi testada de forma independente no Edge em desktop de 1440 px e no iframe de 390 px de `?view=mobile`. A cobertura em português, inglês e espanhol incluiu painel, edição, pausa, reativação, checkout e status da retirada. O roteiro confirmou frete zero e checkout sem rua ou CEP em retirada, rejeição de itens inelegíveis, recuperação de pedidos de visitante e de conta, conclusão pelo vendedor e entrega tradicional com frete simulado. Essa validação do piloto foi local.
 - Em produção, foram verificados o frontend, o catálogo conectado ao Supabase, a proteção de pedidos e a entrada de login com Firebase. A verificação do Google foi até a tela de seleção da conta. A autorização com uma conta Google real fica pendente de um teste de ponta a ponta com um usuário de teste.
 - Pagamento, frete e conversão cambial são simulados. O cadastro de loja dispensa documentos e dados bancários. A publicação de anúncios e os pedidos do MVP não envolvem cobranças reais.
+
+## Revisão da página de ateliê
+
+- Fechar e reabrir as avaliações durante o envio preserva a nota e o comentário. O formulário bloqueia outro envio até receber a resposta. Após um erro, o comprador pode corrigir ou reenviar a avaliação. Uma resposta atrasada de outro ateliê não altera o formulário atual.
+- Se o envio termina com as avaliações fechadas e a mesma conta edita a avaliação em outra sessão, a reabertura carrega a versão atual. No Chromium com SQLite isolado, os campos mostraram a nota 5 e o comentário da outra sessão, e um novo salvamento que alterou só o comentário manteve a nota 5 na API. Uma falha exibida com o formulário aberto continua disponível após fechar e reabrir, e o reenvio grava a avaliação.
+- A gravação da avaliação envia a versão que o comprador editou. Se a mesma conta salvou outra versão nesse intervalo, a API responde com conflito e nada é sobrescrito. O formulário mantém o rascunho, a lista mostra a versão atual e um aviso pede um novo salvamento para substituí-la. No Chromium com SQLite isolado, um rascunho retido após falha não substituiu a nota 5 salva em outra sessão no primeiro reenvio, e o segundo salvamento gravou o rascunho de propósito.
+
+- Com a avaliação aberta, três falhas consecutivas na atualização do perfil preservam o comentário e a nota selecionada.
+- No Chromium com SQLite isolado, a navegação de volta a outro ateliê durante uma consulta atrasada preservou o título, a avaliação e o formulário do ateliê de destino.
+- Na primeira visita, perfil e peças fazem até duas novas tentativas para falhas temporárias. Se ainda faltar conteúdo, “Tentar novamente” recupera os dados pendentes. O botão também aparece quando o 503 do perfil vem sem corpo nem texto de status. Um perfil inexistente exibe o aviso imediatamente.
+- Anúncios antigos salvos no navegador abrem o ateliê local por um botão. Anúncios do catálogo público continuam oferecendo um link compartilhável.
 
 ## Referências de produto
 

@@ -8,6 +8,10 @@ const schema = [
   'CREATE TABLE IF NOT EXISTS handmade.sellers (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, salt TEXT NOT NULL, hash TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.account_profiles (account_id TEXT PRIMARY KEY REFERENCES handmade.sellers(id), firebase_uid TEXT UNIQUE, can_sell INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.shops (account_id TEXT PRIMARY KEY REFERENCES handmade.sellers(id), name_key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, country TEXT NOT NULL, city TEXT NOT NULL, story TEXT NOT NULL, accepted BIGINT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS handmade.studio_reviews (' +
+    'studio TEXT NOT NULL, account_id TEXT NOT NULL REFERENCES handmade.sellers(id), id TEXT NOT NULL UNIQUE, ' +
+    'half_stars INTEGER NOT NULL CHECK (half_stars BETWEEN 1 AND 10), author TEXT NOT NULL, comment TEXT NOT NULL, ' +
+    'updated BIGINT NOT NULL, PRIMARY KEY (studio, account_id))',
   'CREATE TABLE IF NOT EXISTS handmade.sessions (token TEXT PRIMARY KEY, seller_id TEXT NOT NULL REFERENCES handmade.sellers(id), expires BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.listings (id TEXT PRIMARY KEY, seller_id TEXT NOT NULL REFERENCES handmade.sellers(id), payload TEXT NOT NULL, created BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.demo_catalog (' +
