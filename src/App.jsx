@@ -357,7 +357,9 @@ export default function App() {
 
   async function saveShop(draft) {
     const editing = Boolean(account.seller?.shop);
+    const revision = sessionRevision.current;
     const session = await requestApi('/account/sell', draft);
+    if (revision !== sessionRevision.current) return;
     accountRevision.current += 1;
     setAccount(session);
     changeRole('seller');
@@ -445,7 +447,9 @@ export default function App() {
   async function completeOrderItem(id, method) {
     try {
       const action = method === 'pickup' ? 'pickup' : 'ship';
+      const revision = sessionRevision.current;
       const {orders} = await requestApi('/seller/order-items/' + id + '/' + action, {});
+      if (revision !== sessionRevision.current) return;
       accountRevision.current += 1;
       setAccount(current => ({...current, orders}));
     } catch (error) {
@@ -454,7 +458,9 @@ export default function App() {
   }
 
   async function editListing(id, changes) {
+    const revision = sessionRevision.current;
     const item = await requestApi('/seller/listings/' + id, changes, undefined, 'PATCH');
+    if (revision !== sessionRevision.current) return;
     accountRevision.current += 1;
     setAccount(current => ({...current, items: current.items.map(previous => previous.id === item.id ? item : previous)}));
     refreshStock();
@@ -476,7 +482,9 @@ export default function App() {
   }
 
   async function publish(draft) {
+    const revision = sessionRevision.current;
     const item = await requestApi('/listings', draft);
+    if (revision !== sessionRevision.current) return;
     accountRevision.current += 1;
     refreshStock();
     setPublished(current => [item, ...(current ?? seed).filter(previous => previous.id !== item.id)]);

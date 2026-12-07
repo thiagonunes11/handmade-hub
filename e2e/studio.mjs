@@ -877,6 +877,60 @@ test('erro 500 ao salvar perfil ou loja mantém os dados para tentar de novo', a
   assert.match(seller.shop.photo, /^data:image\//);
 });
 
+test('salvar a loja espera o processamento da foto do ateliê', async t => {
+  const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.32'});
+  await page.addInitScript(() => {
+    const decode = HTMLImageElement.prototype.decode;
+    window.decodes = [];
+    HTMLImageElement.prototype.decode = function () {
+      return new Promise(resolve => window.decodes.push(resolve)).then(() => decode.call(this));
+    };
+  });
+  await createStudio(page.request, 'Ateliê da Foto Lenta do Ateliê');
+  const photo = {name: 'foto.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')};
+  await page.goto('/?view=account');
+  await page.getByRole('button', {name: 'Painel do vendedor'}).click();
+  await page.getByRole('button', {name: 'Editar loja'}).click();
+  await page.locator('dialog').getByLabel('Adicionar foto').setInputFiles(photo);
+  await page.waitForFunction(() => window.decodes.length === 1);
+  const save = page.getByRole('button', {name: 'Salvar alterações'});
+  assert(await save.isDisabled());
+  await page.evaluate(() => window.decodes[0]());
+  await page.locator('dialog .profile-photo img').waitFor();
+  assert(await save.isEnabled());
+});
+
+test('resposta atrasada ao salvar a loja não restaura a conta depois de sair', async t => {
+  const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.33'});
+  await createStudio(page.request, 'Ateliê da Resposta Atrasada');
+  let deliver;
+  const held = new Promise(resolve => { deliver = resolve; });
+  let answered;
+  const delivered = new Promise(resolve => { answered = resolve; });
+  await page.route('**/api/account/sell', async route => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({response});
+    answered();
+  }, {times: 1});
+  await page.goto('/?view=account');
+  await page.getByRole('button', {name: 'Painel do vendedor'}).click();
+  await page.getByRole('button', {name: 'Editar loja'}).click();
+  await page.locator('dialog').getByLabel('Nome da loja').fill('Ateliê Renomeado');
+  await page.getByRole('button', {name: 'Salvar alterações'}).click();
+  await page.keyboard.press('Escape');
+  await page.getByRole('heading', {name: 'Editar loja'}).waitFor({state: 'detached'});
+  await page.getByRole('button', {name: 'Voltar para Minha conta'}).click();
+  await page.getByRole('button', {name: 'Sair da conta'}).click();
+  await page.getByRole('button', {name: 'Entrar'}).waitFor();
+  deliver();
+  await delivered;
+  await page.waitForTimeout(300);
+  assert.equal(await page.getByText('Alterações da loja salvas.').count(), 0);
+  assert.equal(await page.locator('header.top--seller').count(), 0);
+  assert.equal(await page.getByRole('button', {name: 'Sair da conta'}).count(), 0);
+});
+
 test('atualizar a lista mantém aberto o rascunho da primeira avaliação e o conflito aparece ao salvar', async t => {
   const network = {'X-Forwarded-For': '203.0.113.27'};
   const page = await openPage(t, 'pt-BR', 1440, network);
