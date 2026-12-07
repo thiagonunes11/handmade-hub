@@ -168,6 +168,7 @@ test('publicação e edição de avaliação atualizam o total e a média em out
   const delayedResponse = author.waitForResponse(response =>
     response.url().endsWith(reviewsPath) && response.request().method() === 'GET');
   try {
+    await author.getByRole('button', {name: 'Editar avaliação'}).click();
     await author.getByRole('radio', {name: '5 / 5', exact: true}).check();
     await author.getByLabel('Comentário (opcional)').fill('Avaliação editada');
     await author.getByRole('button', {name: 'Salvar avaliação'}).click();
@@ -553,6 +554,10 @@ for (const failFirst of [false, true]) {
     }
     const feedback = failFirst ? 'Não foi possível conectar ao servidor. Tente novamente.' : 'Avaliação salva.';
     await page.getByRole('status').getByText(feedback).waitFor();
+    if (!failFirst) {
+      assert.equal(await comment.count(), 0);
+      await page.getByRole('button', {name: 'Editar avaliação'}).click();
+    }
     assert.equal(writes, 1);
     assert(await save.isEnabled());
     assert.equal(await comment.inputValue(), 'Primeira versão');

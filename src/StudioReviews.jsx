@@ -102,7 +102,7 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
       setResult({data: updated, userId});
       setError('');
       setSubmission({userId, message: 'Avaliação salva.'});
-      setEditing(true);
+      setEditing(false);
     } catch (failure) {
       if (activeSave.current !== pending) return;
       if (failure.status === 409 && failure.data?.reviews) {
@@ -156,7 +156,7 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
               {review.comment && <p>{review.comment}</p>}
             </div>
             {review.mine && !formOpen && <button type="button" className="review-edit plain" aria-label={text('Editar avaliação')}
-              title={text('Editar avaliação')} onClick={() => setEditing(true)}>
+              title={text('Editar avaliação')} onClick={() => { setEditing(true); setSubmission(null); }}>
               <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2"
                 strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
             </button>}
@@ -165,9 +165,10 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
               <p>{text('Adicione seu nome e sobrenome no perfil para avaliar.')}</p>
               <button className="primary" type="button" onClick={() => { dialog.current.close(); onEditProfile(); }}>{text('Editar perfil')}</button>
             </>
-            : user && !formOpen ? <p className="review-limit" role="note">
-              {text('Você já avaliou este ateliê. Cada conta pode ter só uma avaliação por ateliê, então não é possível criar outra. Para mudar a sua, use o lápis ao lado dela.')}
-            </p>
+            : user && !formOpen ? <>
+              {currentSubmission?.message && <p role="status">{text(currentSubmission.message)}</p>}
+              <p className="review-limit" role="note">{text('Você já avaliou este ateliê. Cada conta pode ter só uma avaliação por ateliê, então não é possível criar outra. Para mudar a sua, use o lápis ao lado dela.')}</p>
+            </>
             : user ? <ReviewForm key={user.id} mine={currentSubmission?.draft ?? mine} busy={currentSubmission?.busy} message={currentSubmission?.message}
               locale={locale} text={text} onSave={save}
               onCancel={mine && !currentSubmission?.busy ? () => { setEditing(false); setSubmission(null); } : undefined} />
