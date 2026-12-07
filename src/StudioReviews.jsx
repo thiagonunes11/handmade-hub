@@ -73,6 +73,8 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
     };
   }, [path, userId, open]);
   const data = result?.userId === userId ? result?.data : null;
+  // The sign-in form replaces the review list until the account is ready.
+  const signingIn = login && !user;
   const score = data?.average?.toLocaleString(locale, {maximumFractionDigits: 1});
   const rating = (score ?? '—') + (data ? ' (' + data.reviews.length.toLocaleString(locale) + ')' : '');
   const mine = data?.reviews.find(review => review.mine);
@@ -126,12 +128,13 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
       }}>
       <span aria-hidden="true">★</span> {rating}
     </button>
-    <dialog ref={dialog} aria-labelledby="reviews-title" onClose={() => {
+    <dialog ref={dialog} aria-labelledby={signingIn ? 'panel-title' : 'reviews-title'} onClose={() => {
       setOpen(false);
       setLogin(false);
     }}>
       <button className="close" type="button" aria-label={text('Fechar')} onClick={() => dialog.current.close()}>×</button>
-      {open && <>
+      {open && signingIn && <AccountLogin intent="review" text={text} onAuthenticate={onAuthenticate} onGoogle={onGoogle} />}
+      {open && !signingIn && <>
         <h2 id="reviews-title">{text('Avaliações do ateliê')}</h2>
         <p>{maker}{score && <> · ★ {rating}</>}</p>
         {error && <p role="alert">{text(error)}</p>}
@@ -148,7 +151,6 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
             </>
             : user ? <ReviewForm key={user.id} mine={currentSubmission?.draft ?? mine} busy={currentSubmission?.busy} message={currentSubmission?.message}
               locale={locale} text={text} onSave={save} />
-            : login ? <AccountLogin intent="review" text={text} onAuthenticate={onAuthenticate} onGoogle={onGoogle} />
             : <button className="primary" type="button" onClick={() => setLogin(true)}>{text('Entrar para avaliar')}</button>}
         </>}
       </>}
