@@ -7,7 +7,7 @@ function ReviewForm({mine, busy, message, locale, text, onSave}) {
   function submit(event) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    onSave({stars, author: fields.get('author'), comment: fields.get('comment')});
+    onSave({stars, comment: fields.get('comment')});
   }
   return <form className="form review-form" onSubmit={submit}>
     <fieldset disabled={busy}><legend>{text('Sua nota')}</legend>
@@ -19,14 +19,13 @@ function ReviewForm({mine, busy, message, locale, text, onSave}) {
       </div>
       <output>{stars ? stars.toLocaleString(locale) + ' / 5' : '—'}</output>
     </fieldset>
-    <label>{text('Nome público')}<input disabled={busy} name="author" defaultValue={mine?.author} maxLength={55} required /></label>
     <label>{text('Comentário (opcional)')}<textarea disabled={busy} name="comment" defaultValue={mine?.comment} maxLength={500} rows={2} /></label>
     <button type="submit" className="primary" disabled={busy}>{text('Salvar avaliação')}</button>
     {message && <p role="status">{text(message)}</p>}
   </form>;
 }
 
-export default function StudioReviews({studioId, maker, user, locale, text, onAuthenticate, onGoogle}) {
+export default function StudioReviews({studioId, maker, user, locale, text, onAuthenticate, onGoogle, onEditProfile}) {
   const dialog = useRef(null);
   const reviewRevision = useRef(0);
   const activeSave = useRef(null);
@@ -143,7 +142,11 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
             <strong>{review.author}</strong> <span>★ {review.stars.toLocaleString(locale)} / 5</span>
             {review.comment && <p>{review.comment}</p>}
           </li>)}</ul>
-          {user ? <ReviewForm key={user.id} mine={currentSubmission?.draft ?? mine} busy={currentSubmission?.busy} message={currentSubmission?.message}
+          {user && !user.profile ? <>
+              <p>{text('Adicione seu nome e sobrenome no perfil para avaliar.')}</p>
+              <button className="primary" type="button" onClick={() => { dialog.current.close(); onEditProfile(); }}>{text('Editar perfil')}</button>
+            </>
+            : user ? <ReviewForm key={user.id} mine={currentSubmission?.draft ?? mine} busy={currentSubmission?.busy} message={currentSubmission?.message}
               locale={locale} text={text} onSave={save} />
             : login ? <AccountLogin intent="review" text={text} onAuthenticate={onAuthenticate} onGoogle={onGoogle} />
             : <button className="primary" type="button" onClick={() => setLogin(true)}>{text('Entrar para avaliar')}</button>}

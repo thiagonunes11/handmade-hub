@@ -7,6 +7,8 @@ import pg from 'pg';
 const schema = [
   'CREATE TABLE IF NOT EXISTS handmade.sellers (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, salt TEXT NOT NULL, hash TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.account_profiles (account_id TEXT PRIMARY KEY REFERENCES handmade.sellers(id), firebase_uid TEXT UNIQUE, can_sell INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS handmade.account_details (account_id TEXT PRIMARY KEY REFERENCES handmade.sellers(id), ' +
+    "first_name TEXT NOT NULL, last_name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '')",
   'CREATE TABLE IF NOT EXISTS handmade.shops (account_id TEXT PRIMARY KEY REFERENCES handmade.sellers(id), name_key TEXT NOT NULL UNIQUE, name TEXT NOT NULL, country TEXT NOT NULL, city TEXT NOT NULL, story TEXT NOT NULL, accepted BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.studio_reviews (' +
     'studio TEXT NOT NULL, account_id TEXT NOT NULL REFERENCES handmade.sellers(id), id TEXT NOT NULL UNIQUE, ' +

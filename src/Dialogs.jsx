@@ -302,7 +302,7 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
   </>;
 }
 
-export default function Dialogs({ showStudioLink, onStudio, view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, onView, onLocation, onPublish, onEdit, onAdd, onOrder, onOrders, onFilters, onAuthenticate, onGoogle, account, onSignOut, onSell, onSaveShop }) {
+export default function Dialogs({ showStudioLink, onStudio, view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, onView, onLocation, onPublish, onEdit, onAdd, onOrder, onOrders, onFilters, onAuthenticate, onGoogle, account, onSignOut, onSell, onSaveShop, onEditProfile }) {
   const dialogRef = useRef(null);
   const close = () => dialogRef.current.close();
   const isOpen = Boolean(view);
@@ -324,6 +324,7 @@ export default function Dialogs({ showStudioLink, onStudio, view, location, item
       {account.user && <p>{account.user.email}</p>}
       <div className="account-actions">
         {!account.user && <button className="primary" onClick={() => onView({type: 'login', intent: 'account'})}>{text('Entrar ou criar conta')}</button>}
+        {account.user && <button type="button" className="secondary" onClick={onEditProfile}>{text('Editar perfil')}</button>}
         <button className="secondary" onClick={() => { onOrders(); close(); }}>{text('Meus pedidos')}</button>
         <button type="button" className="secondary" onClick={onSell}>{text(account.seller ? 'Painel do vendedor' : 'Abrir minha loja')}</button>
         {account.user && <button className="plain" onClick={onSignOut}>{text('Sair da conta')}</button>}

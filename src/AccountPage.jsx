@@ -1,7 +1,39 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import AccountLogin from './AccountLogin.jsx';
+import { serverMessage } from './api.js';
 
-export default function AccountPage({account, ready, text, onAuthenticate, onGoogle, onOrders, onSell, onSignOut}) {
+function ProfileForm({profile, text, onSave, onCancel}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await onSave(Object.fromEntries(new FormData(event.currentTarget)));
+    } catch (failure) {
+      setError(serverMessage(failure));
+      setBusy(false);
+    }
+  }
+  return (
+    <form className="form" onSubmit={submit} aria-labelledby="profile-title">
+      <h2 id="profile-title">{text('Editar perfil')}</h2>
+      <p className="meta">{text('Seu nome aparece nas avaliações que você publicar.')}</p>
+      <div className="row">
+        <label>{text('Nome')}<input name="firstName" defaultValue={profile?.firstName} autoComplete="given-name" maxLength={40} required /></label>
+        <label>{text('Sobrenome')}<input name="lastName" defaultValue={profile?.lastName} autoComplete="family-name" maxLength={40} required /></label>
+      </div>
+      <label>{text('Telefone (opcional)')}<input name="phone" type="tel" defaultValue={profile?.phone} autoComplete="tel" maxLength={30} /></label>
+      <label>{text('Endereço (opcional)')}<textarea name="address" defaultValue={profile?.address} autoComplete="street-address" maxLength={200} rows={2} /></label>
+      {error && <p className="form-error" role="alert">{text(error)}</p>}
+      <button className="primary" type="submit" disabled={busy}>{text('Salvar perfil')}</button>
+      <button className="secondary" type="button" disabled={busy} onClick={onCancel}>{text('Cancelar')}</button>
+    </form>
+  );
+}
+
+export default function AccountPage({account, ready, editing, text, onAuthenticate, onGoogle, onOrders, onSell, onSignOut, onEditProfile, onSaveProfile}) {
   const section = useRef(null);
 
   useEffect(() => {
@@ -18,8 +50,14 @@ export default function AccountPage({account, ready, text, onAuthenticate, onGoo
       ) : account.user ? (
         <>
           <h1 id="account-title" tabIndex={-1}>{text('Minha conta')}</h1>
+          {account.user.profile && <p><strong>{account.user.profile.firstName} {account.user.profile.lastName}</strong></p>}
           <p className="account-email">{account.user.email}</p>
-          <div className="account-page-links">
+          {editing ? <ProfileForm key={account.user.id} profile={account.user.profile} text={text}
+            onSave={onSaveProfile} onCancel={() => onEditProfile(false)} /> : <div className="account-page-links">
+            <button type="button" className="secondary" onClick={() => onEditProfile(true)}>
+              <strong>{text('Editar perfil')}</strong>
+              <span>{text('Seu nome aparece nas avaliações que você publicar.')}</span>
+            </button>
             <button type="button" className="secondary" onClick={onOrders}>
               <strong>{text('Meus pedidos')}</strong>
               <span>{text('Acompanhe suas compras.')}</span>
@@ -28,7 +66,7 @@ export default function AccountPage({account, ready, text, onAuthenticate, onGoo
               <strong>{text(account.seller ? 'Painel do vendedor' : 'Abrir minha loja')}</strong>
               <span>{text(account.seller ? 'Gerencie seus anúncios e vendas.' : 'Cadastre seu ateliê e publique suas peças.')}</span>
             </button>
-          </div>
+          </div>}
           <button type="button" className="plain" onClick={onSignOut}>{text('Sair da conta')}</button>
         </>
       ) : (

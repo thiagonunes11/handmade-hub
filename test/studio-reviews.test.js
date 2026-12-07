@@ -6,6 +6,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createApi } from '../server/api.js';
 
+const saveProfile = (base, cookie, profile) => fetch(base + '/account/profile', {
+  method: 'PUT', headers: {'Content-Type': 'application/json', cookie}, body: JSON.stringify(profile),
+});
+
 test('a avaliação do ateliê é única por conta e a média é pública', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'studio-reviews-'));
   const api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: join(dir, 'reviews.sqlite')});
@@ -32,15 +36,28 @@ test('a avaliação do ateliê é única por conta e a média é pública', asyn
     });
     assert.equal(account.status, 200);
     const cookie = account.headers.getSetCookie()[0].split(';')[0];
+    assert.equal((await write(trama, 4, cookie)).status, 403);
+    assert.equal((await saveProfile(base, cookie, {firstName: ' ', lastName: 'Teste'})).status, 400);
+    assert.equal((await saveProfile(base, cookie, {firstName: 'Ana', lastName: 'Teste', phone: 'abc'})).status, 400);
+    const saved = await (await saveProfile(base, cookie, {
+      firstName: ' Ana ', lastName: 'Nota ' + stars, phone: '+55 21 99999-0000', address: 'Rua Exemplo, 10',
+    })).json();
+    assert.deepEqual(saved.user.profile, {firstName: 'Ana', lastName: 'Nota ' + stars, phone: '+55 21 99999-0000', address: 'Rua Exemplo, 10'});
     assert.equal((await write(trama, 5.5, cookie)).status, 400);
     assert.equal((await write(trama, 1, cookie)).status, 200);
     const updated = await (await write(trama, stars, cookie)).json();
     assert.equal(updated.reviews.filter(review => review.mine).length, 1);
+    assert.equal(updated.reviews.find(review => review.mine).author, 'Ana Nota ' + stars);
+    if (stars === 5) {
+      assert.equal((await saveProfile(base, cookie, {firstName: 'Ana', lastName: 'Renomeada'})).status, 200);
+    }
   }
   const result = await (await fetch(route(trama))).json();
   assert.equal(result.average, 4.5);
   assert.equal(result.reviews.length, 3);
   assert(result.reviews.every(review => !review.mine && !('account_id' in review) && !('email' in review)));
+  assert(!JSON.stringify(result).includes('99999') && !JSON.stringify(result).includes('Rua Exemplo'));
+  assert.deepEqual(result.reviews.map(review => review.author).sort(), ['Ana Nota 4', 'Ana Nota 4.5', 'Ana Renomeada']);
   assert.deepEqual(await (await fetch(route('maker-BR-Barro de Sol'))).json(), {average: null, reviews: []});
 });
 
@@ -61,6 +78,7 @@ test('a gravação com versão esperada recusa uma avaliação alterada em outra
     body: JSON.stringify({email: 'conflito@example.test', password: 'local-test-only'}),
   });
   const cookie = account.headers.getSetCookie()[0].split(';')[0];
+  assert.equal((await saveProfile(base, cookie, {firstName: 'Pessoa', lastName: 'de teste'})).status, 200);
   const write = (stars, expected) => fetch(route, {
     method: 'PUT', headers: {'Content-Type': 'application/json', cookie},
     body: JSON.stringify({stars, author: 'Pessoa de teste', comment: 'Nota ' + stars, expected}),

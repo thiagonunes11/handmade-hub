@@ -32,8 +32,11 @@ export function mountReviews(app, db, demoCatalog, shopFor) {
   }
 
   async function listReviews(request) {
-    const rows = await db.all('SELECT id, author, comment, half_stars, account_id, updated FROM handmade.studio_reviews ' +
-      'WHERE studio = $1 ORDER BY updated DESC, id', [request.studio]);
+    // The account's current profile name identifies the review; `author` keeps the name it was saved with.
+    const rows = await db.all('SELECT r.id, COALESCE(d.first_name || \' \' || d.last_name, r.author) AS author, r.comment, ' +
+      'r.half_stars, r.account_id, r.updated FROM handmade.studio_reviews AS r ' +
+      'LEFT JOIN handmade.account_details AS d ON d.account_id = r.account_id ' +
+      'WHERE r.studio = $1 ORDER BY r.updated DESC, r.id', [request.studio]);
     return {
       average: rows.length ? rows.reduce((total, row) => total + row.half_stars, 0) / (2 * rows.length) : null,
       reviews: rows.map(row => {
@@ -54,13 +57,15 @@ export function mountReviews(app, db, demoCatalog, shopFor) {
   app.get(route + '/reviews', resolveStudio, reviews);
   app.put(route + '/reviews', resolveStudio, async (request, response, next) => {
     if (!request.account) return response.status(401).json({error: 'account_login_required'});
-    const {stars, author, comment, expected} = request.body ?? {};
+    const {stars, comment, expected} = request.body ?? {};
     if (typeof stars !== 'number' || !Number.isInteger(stars * 2) || stars < 0.5 || stars > 5 ||
-        typeof author !== 'string' || !author.trim() || author.trim().length > 55 ||
         typeof comment !== 'string' || comment.trim().length > 500 ||
         (expected !== undefined && expected !== null && !Number.isSafeInteger(expected))) {
       return response.status(400).json({error: 'invalid_review'});
     }
+    const details = await db.one('SELECT first_name, last_name FROM handmade.account_details WHERE account_id = $1', [request.account.id]);
+    if (!details) return response.status(403).json({error: 'profile_required'});
+    const author = details.first_name + ' ' + details.last_name;
     // `expected` is the version the buyer edited; null means they saw no review of theirs.
     const saved = await db.transaction(async tx => {
       await tx.lock(['review:' + request.studio + ':' + request.account.id]);
@@ -71,7 +76,7 @@ export function mountReviews(app, db, demoCatalog, shopFor) {
       await tx.run('INSERT INTO handmade.studio_reviews (studio, account_id, id, half_stars, author, comment, updated) ' +
         'VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (studio, account_id) DO UPDATE SET ' +
         'half_stars = excluded.half_stars, author = excluded.author, comment = excluded.comment, updated = excluded.updated',
-        [request.studio, request.account.id, randomUUID(), stars * 2, author.trim(), comment.trim(),
+        [request.studio, request.account.id, randomUUID(), stars * 2, author, comment.trim(),
           Math.max(Date.now(), (version ?? 0) + 1)]);
       return true;
     });

@@ -117,13 +117,12 @@ test('publicação e edição de avaliação atualizam o total e a média em out
     email: 'leitora@example.test', password: randomUUID(),
   }});
   assert.equal(registration.status(), 200);
+  assert.equal((await guest.request.put('/api/account/profile', {data: {firstName: 'Leitora', lastName: 'Teste'}})).status(), 200);
   await guest.goto(studio);
   const badge = guest.locator('.studio-rating');
   await badge.filter({hasText: '(0)'}).click();
-  const draftName = guest.getByLabel('Nome público');
   const draftComment = guest.getByLabel('Comentário (opcional)');
   const draftStars = guest.getByRole('radio', {name: '3 / 5', exact: true});
-  await draftName.fill('Nome em edição');
   await draftComment.fill('Comentário em edição');
   await draftStars.check();
   const author = await openPage(t, 'pt-BR', 1440);
@@ -135,14 +134,23 @@ test('publicação e edição de avaliação atualizam o total e a média em out
   await author.getByLabel('E-mail').fill('compradora@example.test');
   await author.getByLabel('Senha', {exact: true}).fill(randomUUID());
   await author.getByRole('button', {name: 'Criar conta'}).click();
+  assert.equal(await author.getByLabel('Nome público').count(), 0);
+  await author.getByText('Adicione seu nome e sobrenome no perfil para avaliar.').waitFor();
+  await author.getByRole('button', {name: 'Editar perfil'}).click();
+  await author.getByLabel('Nome', {exact: true}).fill('Compradora');
+  await author.getByLabel('Sobrenome').fill('Teste');
+  await author.getByLabel('Telefone (opcional)').fill('+55 21 99999-0000');
+  await author.getByRole('button', {name: 'Salvar perfil'}).click();
+  await author.getByText('Compradora Teste').waitFor();
+  await author.goto(studio);
+  await author.locator('.studio-rating').click();
   await author.getByRole('radio', {name: '4,5 / 5', exact: true}).check();
-  await author.getByLabel('Nome público').fill('Compradora');
   await author.getByLabel('Comentário (opcional)').fill('Gostei da trama.');
   await author.getByRole('button', {name: 'Salvar avaliação'}).click();
   await author.locator('.studio-reviews li').getByText('Gostei da trama.').waitFor();
+  assert.match(await author.locator('.studio-reviews li').innerText(), /Compradora Teste/);
   await guest.clock.fastForward(31000);
   await guest.locator('.studio-reviews li').getByText('Gostei da trama.').waitFor();
-  assert.equal(await draftName.inputValue(), 'Nome em edição');
   assert.equal(await draftComment.inputValue(), 'Comentário em edição');
   assert(await draftStars.isChecked());
   const reviewsPath = '/api/studios/maker-BR-Trama%20Carioca/reviews';
@@ -190,6 +198,7 @@ test('link da loja mantém perfil e avaliações após renomear e separa o ateli
   }});
   assert.equal(response.status(), 201);
   const item = await response.json();
+  assert.equal((await request.put('/api/account/profile', {data: {firstName: 'Conta', lastName: 'de teste'}})).status(), 200);
   const review = await request.put('/api/studios/shop-' + item.shopId + '/reviews', {data: {
     stars: 3, author: 'Conta de teste', comment: 'Avaliação da loja cadastrada',
   }});
@@ -272,6 +281,7 @@ test('vendedores antigos homônimos têm páginas e avaliações próprias antes
     const registration = await client.post('/api/account/register', {data: {email, password: randomUUID()}});
     assert.equal(registration.status(), 200);
     const {user} = await registration.json();
+    assert.equal((await client.put('/api/account/profile', {data: {firstName: 'Pessoa', lastName: 'de teste'}})).status(), 200);
     db.prepare('UPDATE account_profiles SET can_sell = 1 WHERE account_id = ?').run(user.id);
     const listing = await client.post('/api/listings', {data: {
       ...shop, title, description: '', price: 20, category: 'Crochê', image: 'data:image/png;base64,iVBORw0KGgo=',
@@ -334,6 +344,7 @@ async function createStudio(request, name) {
   }});
   assert.equal(signup.status(), 200);
   const {user} = await signup.json();
+  assert.equal((await request.put('/api/account/profile', {data: {firstName: 'Pessoa', lastName: 'de teste'}})).status(), 200);
   const shop = {name, country: 'BR', city: 'João Pessoa', story: '', handmade: true};
   assert.equal((await request.post('/api/account/sell', {data: shop})).status(), 200);
   return {path: '/api/studios/shop-' + user.id, url: '/?view=studio&studio=shop-' + user.id};
@@ -517,10 +528,8 @@ for (const failFirst of [false, true]) {
     const badge = page.locator('.studio-rating');
     await badge.click();
     const save = page.getByRole('button', {name: 'Salvar avaliação'});
-    const author = page.getByLabel('Nome público');
     const comment = page.getByLabel('Comentário (opcional)');
     const stars = page.getByRole('radio', {name: '4,5 / 5', exact: true});
-    await author.fill('Pessoa de teste');
     await comment.fill('Primeira versão');
     await stars.check();
     try {
@@ -530,8 +539,7 @@ for (const failFirst of [false, true]) {
       await badge.click();
       await save.waitFor();
       assert(await save.isDisabled());
-      assert.equal(await author.inputValue(), 'Pessoa de teste');
-      assert.equal(await comment.inputValue(), 'Primeira versão');
+        assert.equal(await comment.inputValue(), 'Primeira versão');
       assert(await stars.isChecked());
       // Exercita também a guarda do manipulador, independentemente do botão.
       await save.evaluate(button => button.form.requestSubmit());
@@ -564,6 +572,7 @@ test('envio concluído com o formulário fechado reabre com a avaliação salva 
   const path = shop.path + '/reviews';
   const credentials = {email: randomUUID() + '@example.test', password: randomUUID()};
   assert.equal((await page.request.post('/api/account/register', {data: credentials})).status(), 200);
+  assert.equal((await page.request.put('/api/account/profile', {data: {firstName: 'Pessoa', lastName: 'de teste'}})).status(), 200);
   const other = await openPage(t, 'pt-BR', 1440, network);
   assert.equal((await other.request.post('/api/account/login', {data: credentials})).status(), 200);
   const release = Promise.withResolvers();
@@ -578,9 +587,7 @@ test('envio concluído com o formulário fechado reabre com a avaliação salva 
   await page.goto(shop.url);
   const badge = page.locator('.studio-rating');
   await badge.click();
-  const author = page.getByLabel('Nome público');
   const comment = page.getByLabel('Comentário (opcional)');
-  await author.fill('Compradora');
   await comment.fill('Inicial');
   await page.getByRole('radio', {name: '3 / 5', exact: true}).check();
   const saved = page.waitForResponse(response => response.url().endsWith(path) && response.request().method() === 'PUT');
@@ -621,7 +628,6 @@ test('fechar depois de uma falha já exibida conserva o rascunho para reenviar',
   await badge.click();
   const comment = page.getByLabel('Comentário (opcional)');
   const stars = page.getByRole('radio', {name: '3,5 / 5', exact: true});
-  await page.getByLabel('Nome público').fill('Pessoa de teste');
   await comment.fill('Rascunho depois da falha');
   await stars.check();
   await page.getByRole('button', {name: 'Salvar avaliação'}).click();
@@ -646,6 +652,7 @@ test('rascunho após falha não sobrescreve sem aviso a avaliação salva em out
   const path = shop.path + '/reviews';
   const credentials = {email: randomUUID() + '@example.test', password: randomUUID()};
   assert.equal((await page.request.post('/api/account/register', {data: credentials})).status(), 200);
+  assert.equal((await page.request.put('/api/account/profile', {data: {firstName: 'Pessoa', lastName: 'de teste'}})).status(), 200);
   const other = await openPage(t, 'pt-BR', 390, network);
   assert.equal((await other.request.post('/api/account/login', {data: credentials})).status(), 200);
   let writes = 0;
@@ -657,7 +664,6 @@ test('rascunho após falha não sobrescreve sem aviso a avaliação salva em out
   const comment = page.getByLabel('Comentário (opcional)');
   const stars = page.getByRole('radio', {name: '2 / 5', exact: true});
   const save = page.getByRole('button', {name: 'Salvar avaliação'});
-  await page.getByLabel('Nome público').fill('Compradora');
   await comment.fill('Rascunho antigo');
   await stars.check();
   await save.click();

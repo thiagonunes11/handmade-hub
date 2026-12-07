@@ -49,6 +49,7 @@ export default function App() {
   const demoRef = useRef(demo);
   const [deviceLanguage] = useState(detectDeviceLanguage);
   const [account, setAccount] = useState(emptyAccount);
+  const [editingProfile, setEditingProfile] = useState(false);
   const [accountReady, setAccountReady] = useState(false);
   const [published, setPublished] = useState(null);
   const [catalogStatus, setCatalogStatus] = useState('loading');
@@ -267,6 +268,7 @@ export default function App() {
   function openAccount(event) {
     if (!isPlainClick(event)) return;
     event.preventDefault();
+    setEditingProfile(false);
     navigateBuyer('account');
     window.scrollTo(0, 0);
   }
@@ -348,7 +350,24 @@ export default function App() {
     setView(account.user ? {type: 'checkout', guest: false} : {type: 'checkout-entry'});
   }
 
+  function editProfile() {
+    setView(null);
+    if (demoRef.current.role === 'seller') updateDemo({role: 'buyer'});
+    navigateBuyer('account');
+    setEditingProfile(true);
+    window.scrollTo(0, 0);
+  }
+
+  async function saveProfile(profile) {
+    const session = await requestApi('/account/profile', profile, undefined, 'PUT');
+    accountRevision.current += 1;
+    setAccount(session);
+    setEditingProfile(false);
+    setNotice('Perfil salvo.');
+  }
+
   async function signOut() {
+    setEditingProfile(false);
     try {
       const sellerAccount = await requestApi('/account/logout', {});
       accountRevision.current += 1;
@@ -524,8 +543,9 @@ export default function App() {
         </section>}
 
         {!isSeller && buyerView === 'account' && (
-          <AccountPage account={account} ready={accountReady} text={text} onAuthenticate={authenticate}
-            onGoogle={authenticateGoogle} onOrders={() => showCatalog('orders')} onSell={openSelling} onSignOut={signOut} />
+          <AccountPage account={account} ready={accountReady} editing={editingProfile} text={text} onAuthenticate={authenticate}
+            onGoogle={authenticateGoogle} onOrders={() => showCatalog('orders')} onSell={openSelling} onSignOut={signOut}
+            onEditProfile={setEditingProfile} onSaveProfile={saveProfile} />
         )}
         {!isSeller && buyerView === 'cart' && (
           <Cart lines={cartLines} locale={locale} text={text} onQuantity={changeQuantity} onCheckout={beginCheckout} />
@@ -544,7 +564,7 @@ export default function App() {
             <div className="studio-heading">
               <h1 ref={studioHeading} tabIndex={-1}>{profile.maker}</h1>
               {(loadedStudio?.profile || publicItem) && <StudioReviews key={key} studioId={key} maker={profile.maker}
-                user={account.user} locale={locale} text={text} onAuthenticate={authenticate} onGoogle={authenticateGoogle} />}
+                user={account.user} locale={locale} text={text} onAuthenticate={authenticate} onGoogle={authenticateGoogle} onEditProfile={editProfile} />}
             </div>
             <p className="meta">{profile.shopCity ?? profile.city} · {countryName(profile.shopCountry ?? profile.country)}</p>
             {profile.story && <><h2>{text('Sobre o ateliê')}</h2><p className="studio-story">{profile.story}</p></>}
@@ -591,7 +611,7 @@ export default function App() {
         onView={setView} onLocation={changeLocation} onPublish={publish} onEdit={editListing} onAdd={addToCart}
         onOrder={placeOrder} onOrders={() => showCatalog('orders')}
         onFilters={setFilters} onAuthenticate={authenticate} onGoogle={authenticateGoogle} account={account}
-        onSignOut={signOut} onSell={openSelling} onSaveShop={saveShop}
+        onSignOut={signOut} onSell={openSelling} onSaveShop={saveShop} onEditProfile={editProfile}
       />
       <div className="toast" role="status" hidden={!notice}>{notice && text(notice)}</div>
     </>

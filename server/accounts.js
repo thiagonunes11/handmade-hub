@@ -31,7 +31,13 @@ export function mountAccounts(app, db, env, sellerDetails) {
   const cookieOptions = request => ({httpOnly: true, sameSite: 'strict', path: '/api', secure: request.secure});
 
   async function session(account) {
-    const user = account ? {id: account.id, email: account.email} : null;
+    let user = null;
+    if (account) {
+      const details = await db.one('SELECT first_name, last_name, phone, address FROM handmade.account_details WHERE account_id = $1', [account.id]);
+      user = {id: account.id, email: account.email, profile: details ? {
+        firstName: details.first_name, lastName: details.last_name, phone: details.phone, address: details.address,
+      } : null};
+    }
     if (!account?.can_sell) return {user, seller: null, items: [], orders: []};
     const {shop, ...details} = await sellerDetails(account);
     return {user, seller: {email: account.email, shop}, ...details};
@@ -159,6 +165,23 @@ export function mountAccounts(app, db, env, sellerDetails) {
     const token = sessionToken(request);
     if (token) await db.run('DELETE FROM handmade.sessions WHERE token = $1', [tokenHash(token)]);
     response.clearCookie(cookieName, cookieOptions(request)).json(await session(null));
+  });
+
+  app.put('/account/profile', async (request, response) => {
+    if (!request.account) return response.status(401).json({error: 'account_login_required'});
+    const clean = value => typeof value === 'string' ? value.normalize('NFC').trim().replace(/\s+/g, ' ') : null;
+    const {firstName, lastName, phone, address} = Object.fromEntries(
+      ['firstName', 'lastName', 'phone', 'address'].map(field => [field, clean(request.body?.[field] ?? '')]));
+    const validName = name => name && name.length <= 40 && /\p{L}/u.test(name);
+    if (!validName(firstName) || !validName(lastName) || phone === null || address === null ||
+        phone.length > 30 || !/^[+\d\s().-]*$/.test(phone) || address.length > 200) {
+      return response.status(400).json({error: 'invalid_profile'});
+    }
+    await db.run('INSERT INTO handmade.account_details (account_id, first_name, last_name, phone, address) VALUES ($1, $2, $3, $4, $5) ' +
+      'ON CONFLICT (account_id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, ' +
+      'phone = excluded.phone, address = excluded.address',
+      [request.account.id, firstName, lastName, phone, address]);
+    response.json(await session(request.account));
   });
 
   app.post('/account/sell', async (request, response) => {
