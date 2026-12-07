@@ -1,5 +1,5 @@
 import express from 'express';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mountReviews } from './reviews.js';
 import { mountAccounts } from './accounts.js';
 import { categories, countries } from '../src/catalog.js';
@@ -117,10 +117,25 @@ export async function createApi(env = process.env) {
   const demoCatalog = openDemoCatalog(db, mode);
   const orders = createOrders(db, demoCatalog);
   const listings = 'SELECT l.id, l.payload, l.seller_id, s.account_id AS shop_id, s.name AS shop_name, s.story AS shop_story, ' +
-    's.city AS shop_city, s.country AS shop_country FROM handmade.listings AS l LEFT JOIN handmade.shops AS s ON s.account_id = l.seller_id';
+    's.city AS shop_city, s.country AS shop_country, p.handle FROM handmade.listings AS l ' +
+    'LEFT JOIN handmade.shops AS s ON s.account_id = l.seller_id LEFT JOIN handmade.studio_profiles AS p ON p.account_id = l.seller_id';
   const shopFor = id => db.one('SELECT name, country, city, story FROM handmade.shops WHERE account_id = $1', [id]);
+  // Every seller gets a random public handle, so studio links and listings never carry the account id.
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const studios = {
+    async ensure(accountId) {
+      const handle = Array.from(randomBytes(12), byte => alphabet[byte % alphabet.length]).join('');
+      await db.run('INSERT INTO handmade.studio_profiles (account_id, handle) VALUES ($1, $2) ON CONFLICT (account_id) DO NOTHING',
+        [accountId, handle]);
+      return db.one('SELECT handle, photo FROM handmade.studio_profiles WHERE account_id = $1', [accountId]);
+    },
+    byHandle: handle => db.one('SELECT account_id, handle, photo FROM handmade.studio_profiles WHERE handle = $1', [handle]),
+    byAccount: accountId => db.one('SELECT account_id, handle, photo FROM handmade.studio_profiles WHERE account_id = $1', [accountId]),
+  };
+  const unhandled = await db.all('SELECT seller_id AS id FROM handmade.listings UNION SELECT account_id FROM handmade.shops');
+  for (const {id} of unhandled) await studios.ensure(id);
   const listing = row => {
-    const item = {...JSON.parse(row.payload), id: row.id, shopId: row.seller_id};
+    const item = {...JSON.parse(row.payload), id: row.id, shopId: row.handle};
     if (row.shop_id) {
       item.maker = row.shop_name;
       item.story = row.shop_story;
@@ -131,12 +146,13 @@ export async function createApi(env = process.env) {
   };
 
   async function sellerDetails(seller) {
-    const [rows, sellerOrders, shop] = await Promise.all([
+    const [rows, sellerOrders, shop, studio] = await Promise.all([
       db.all(listings + ' WHERE l.seller_id = $1 ORDER BY l.created DESC', [seller.id]),
       orders.forSeller(seller.id),
       shopFor(seller.id),
+      studios.byAccount(seller.id),
     ]);
-    return {shop: shop ?? null, items: await orders.withAvailability(rows.map(listing)), orders: sellerOrders};
+    return {shop: shop ? {...shop, handle: studio?.handle, photo: photos.url(studio?.photo)} : null, items: await orders.withAvailability(rows.map(listing)), orders: sellerOrders};
   }
 
   const app = express();
@@ -167,7 +183,7 @@ export async function createApi(env = process.env) {
       if (stored && !stored.startsWith('data:') && avatars.remove) await avatars.remove(stored).catch(() => {});
     },
   };
-  mountAccounts(app, db, env, sellerDetails, photos);
+  mountAccounts(app, db, env, sellerDetails, photos, studios);
 
   app.get('/listings', async (request, response) => {
     const [rows, examples] = await Promise.all([db.all(listings + ' ORDER BY l.created DESC'), demoCatalog.list()]);
@@ -215,6 +231,7 @@ export async function createApi(env = process.env) {
     const draft = cleanListing(shop ? {...request.body, maker: shop.name, story: shop.story} : (request.body ?? {}));
     if (!draft) return response.status(400).json({error: 'invalid_listing'});
     const {image, ...details} = draft;
+    const {handle} = await studios.ensure(request.seller.id);
     const id = randomUUID();
     let photo;
     try {
@@ -237,10 +254,10 @@ export async function createApi(env = process.env) {
     }
     const availableStock = item.fulfillment.mode === 'ready' ? item.fulfillment.stock : null;
     const shopInfo = shop ? {shopCity: shop.city, shopCountry: shop.country} : {};
-    response.status(201).json(images.resolve({...item, ...shopInfo, shopId: request.seller.id, availableStock}));
+    response.status(201).json(images.resolve({...item, ...shopInfo, shopId: handle, availableStock}));
   });
 
-  mountReviews(app, db, demoCatalog, shopFor, photos);
+  mountReviews(app, db, demoCatalog, shopFor, photos, studios);
   orders.mount(app);
 
   app.use((request, response) => response.status(404).json({error: 'not_found'}));

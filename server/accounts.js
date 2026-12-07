@@ -18,7 +18,23 @@ function sessionToken(request) {
   return token && /^[a-f0-9]{64}$/.test(token) ? token : null;
 }
 
-export function mountAccounts(app, db, env, sellerDetails, photos) {
+export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
+  const photoPattern = /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
+  // `photo` in a request: omitted keeps the current one, '' removes it, a data URL replaces it.
+  const invalidPhoto = image => image !== undefined && image !== '' &&
+    (typeof image !== 'string' || image.length > 400_000 || !photoPattern.test(image));
+  async function replacePhoto(image, previous) {
+    if (image === undefined) return previous;
+    if (!image) return '';
+    try {
+      return await photos.write(image);
+    } catch (error) {
+      const status = {image_too_large: 413, invalid_listing: 400, photo_upload_failed: 503}[error.message];
+      if (status) throw Object.assign(new Error(error.message === 'invalid_listing' ? 'invalid_photo' : error.message), {status});
+      throw error;
+    }
+  }
+
   const firebaseKey = env.FIREBASE_API_KEY?.trim();
   const config = {
     apiKey: firebaseKey,
@@ -178,23 +194,16 @@ export function mountAccounts(app, db, env, sellerDetails, photos) {
         phone.length > 30 || !/^[+\d\s().-]*$/.test(phone) || address.length > 200) {
       return response.status(400).json({error: 'invalid_profile'});
     }
-    // `photo`: omitted keeps the current one, '' removes it, a data URL replaces it.
     const {photo: image} = request.body;
-    if (image !== undefined && image !== '' && (typeof image !== 'string' || image.length > 400_000 ||
-        !/^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(image))) {
-      return response.status(400).json({error: 'invalid_profile'});
-    }
+    if (invalidPhoto(image)) return response.status(400).json({error: 'invalid_profile'});
     const {id} = request.account;
     const previous = (await db.one('SELECT photo FROM handmade.account_details WHERE account_id = $1', [id]))?.photo ?? '';
-    let photo = previous;
-    if (image !== undefined) {
-      try {
-        photo = image ? await photos.write(image) : '';
-      } catch (error) {
-        const status = {image_too_large: 413, invalid_listing: 400, photo_upload_failed: 503}[error.message];
-        if (status) return response.status(status).json({error: error.message === 'invalid_listing' ? 'invalid_profile' : error.message});
-        throw error;
-      }
+    let photo;
+    try {
+      photo = await replacePhoto(image, previous);
+    } catch (error) {
+      if (!error.status) throw error;
+      return response.status(error.status).json({error: error.message === 'invalid_photo' ? 'invalid_profile' : error.message});
     }
     await db.run('INSERT INTO handmade.account_details (account_id, first_name, last_name, phone, address, photo) VALUES ($1, $2, $3, $4, $5, $6) ' +
       'ON CONFLICT (account_id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, ' +
@@ -206,12 +215,21 @@ export function mountAccounts(app, db, env, sellerDetails, photos) {
 
   app.post('/account/sell', async (request, response) => {
     if (!request.account) return response.status(401).json({error: 'account_login_required'});
-    const {name: rawName, country, city, story: rawStory, handmade} = request.body ?? {};
+    const {name: rawName, country, city, story: rawStory, handmade, photo: image} = request.body ?? {};
     const name = typeof rawName === 'string' ? rawName.normalize('NFC').trim().replace(/\s+/g, ' ') : '';
     const story = typeof rawStory === 'string' ? rawStory.trim() : '';
     if (name.length < 3 || name.length > 55 || !/[\p{L}\p{N}]/u.test(name) || story.length > 480 ||
-        typeof country !== 'string' || !Object.hasOwn(countries, country) || !countries[country].cities.includes(city)) {
+        typeof country !== 'string' || !Object.hasOwn(countries, country) || !countries[country].cities.includes(city) ||
+        invalidPhoto(image)) {
       return response.status(400).json({error: 'invalid_shop'});
+    }
+    const previous = (await studios.ensure(request.account.id)).photo;
+    let photo;
+    try {
+      photo = await replacePhoto(image, previous);
+    } catch (error) {
+      if (!error.status) throw error;
+      return response.status(error.status).json({error: error.message === 'invalid_photo' ? 'invalid_shop' : error.message});
     }
 
     const nameKey = name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
@@ -231,7 +249,14 @@ export function mountAccounts(app, db, env, sellerDetails, photos) {
       await tx.run('UPDATE handmade.account_profiles SET can_sell = 1 WHERE account_id = $1', [id]);
       return null;
     });
-    if (error) return response.status(error === 'shop_name_taken' ? 409 : 400).json({error});
+    if (error) {
+      if (photo !== previous) await photos.remove(photo);
+      return response.status(error === 'shop_name_taken' ? 409 : 400).json({error});
+    }
+    if (photo !== previous) {
+      await db.run('UPDATE handmade.studio_profiles SET photo = $1 WHERE account_id = $2', [photo, request.account.id]);
+      await photos.remove(previous);
+    }
     response.json(await session({...request.account, can_sell: 1}));
   });
 }

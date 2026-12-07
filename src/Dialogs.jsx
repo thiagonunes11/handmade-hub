@@ -3,6 +3,7 @@ import { categories, countries, formatPrice, studioKey } from './catalog.js';
 import { ProductPhoto } from './Catalog.jsx';
 import { preparePhoto } from './storage.js';
 import AccountLogin from './AccountLogin.jsx';
+import Avatar, { PhotoPicker } from './Avatar.jsx';
 import { serverMessage } from './api.js';
 import { Checkout, FulfillmentFields, ProductPurchase, ProductionTime } from './Commerce.jsx';
 import { amountInCents, fulfillmentFor, fulfillmentLabel, isPickupLocation, remainingStock } from './commerce.js';
@@ -238,6 +239,9 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
   }));
   const [name, setName] = useState(shop?.name ?? '');
   const [story, setStory] = useState(shop?.story ?? '');
+  // undefined keeps the saved photo, '' removes it and a data URL replaces it.
+  const [photo, setPhoto] = useState();
+  const shownPhoto = photo === undefined ? shop?.photo : photo;
   const [reviewing, setReviewing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -262,7 +266,8 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
     setError('');
     setSubmitting(true);
     try {
-      await onSave({...selection, name, story, handmade: new FormData(event.currentTarget).has('handmade')});
+      await onSave({...selection, name, story, handmade: new FormData(event.currentTarget).has('handmade'),
+        ...(photo !== undefined && {photo})});
     } catch (failure) {
       if (['invalid_shop', 'shop_name_taken'].includes(failure.message)) setReviewing(false);
       setError(serverMessage(failure));
@@ -279,13 +284,15 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
     <form className="form" onSubmit={submit}>
       {reviewing ? <>
         <dl className="shop-review">
-          <div><dt>{text('Nome da loja')}</dt><dd>{name}</dd></div>
+          <div><dt>{text('Nome da loja')}</dt><dd className="shop-review-name"><Avatar photo={shownPhoto} name={name} />{name}</dd></div>
           <div><dt>{text('Localização')}</dt><dd>{selection.city}, {countryName(selection.country)}</dd></div>
           <div><dt>{text('Moeda inicial dos anúncios')}</dt><dd>{countries[selection.country].currency}</dd></div>
           {story.trim() && <div><dt>{text('História do ateliê')}</dt><dd className="studio-story">{story.trim()}</dd></div>}
         </dl>
         <label className="check"><input name="handmade" type="checkbox" required />{text('Vou vender peças feitas por mim.')}</label>
       </> : <>
+        <PhotoPicker photo={shownPhoto} name={name} disabled={submitting} text={text}
+          onChange={value => { setPhoto(value); setError(''); }} onError={setError} />
         <label>{text('Nome da loja')}<input name="name" minLength={3} maxLength={55} value={name} onChange={event => setName(event.target.value)} required /></label>
         <LocationFields selection={selection} onChange={setSelection} text={text} countryName={countryName} selling shop />
         <label>{text('História da loja (opcional)')}<textarea name="story" rows={3} maxLength={480} value={story} onChange={event => setStory(event.target.value)} /></label>

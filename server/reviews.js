@@ -1,13 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { studioKey } from '../src/catalog.js';
 
-export function mountReviews(app, db, demoCatalog, shopFor, photos) {
+export function mountReviews(app, db, demoCatalog, shopFor, photos, studios) {
   const route = '/studios/:key';
   async function resolveStudio(request, response, next) {
     const {key} = request.params;
     let profile;
-    if (/^shop-[a-f0-9-]{36}$/i.test(key)) {
-      const sellerId = key.slice(5);
+    let studio = key;
+    // `shop-<handle>` is the public link; `shop-<account id>` is the older form, still accepted.
+    const handle = /^shop-([a-z0-9]{12})$/.exec(key)?.[1];
+    const legacy = /^shop-([a-f0-9-]{36})$/i.exec(key)?.[1];
+    const found = handle ? await studios.byHandle(handle) : legacy ? await studios.byAccount(legacy) : null;
+    if (found) {
+      const sellerId = found.account_id;
       const shop = await shopFor(sellerId);
       if (shop) {
         profile = {maker: shop.name, story: shop.story, city: shop.city, country: shop.country};
@@ -18,6 +23,9 @@ export function mountReviews(app, db, demoCatalog, shopFor, photos) {
           profile = {maker, story, city, country};
         }
       }
+      if (profile) Object.assign(profile, {key: 'shop-' + found.handle, photo: photos.url(found.photo)});
+      // Reviews stay stored under the account, so links of either form share them.
+      studio = 'shop-' + sellerId;
     } else if (key.startsWith('maker-')) {
       const demo = (await demoCatalog.list()).find(item => studioKey(item) === key);
       if (demo) {
@@ -26,7 +34,7 @@ export function mountReviews(app, db, demoCatalog, shopFor, photos) {
       }
     }
     if (!profile) return response.status(404).json({error: 'studio_unavailable'});
-    request.studio = key;
+    request.studio = studio;
     request.studioProfile = profile;
     next();
   }

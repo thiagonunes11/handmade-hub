@@ -292,7 +292,8 @@ test('vendedores antigos homônimos têm páginas e avaliações próprias antes
     }});
     assert.equal(listing.status(), 201);
     const piece = await listing.json();
-    assert.equal(piece.shopId, user.id);
+    assert.match(piece.shopId, /^[a-z0-9]{12}$/);
+    assert(!JSON.stringify(piece).includes(user.id));
     return piece;
   }
 
@@ -350,8 +351,11 @@ async function createStudio(request, name) {
   const {user} = await signup.json();
   assert.equal((await request.put('/api/account/profile', {data: {firstName: 'Pessoa', lastName: 'de teste'}})).status(), 200);
   const shop = {name, country: 'BR', city: 'João Pessoa', story: '', handmade: true};
-  assert.equal((await request.post('/api/account/sell', {data: shop})).status(), 200);
-  return {path: '/api/studios/shop-' + user.id, url: '/?view=studio&studio=shop-' + user.id};
+  const opened = await request.post('/api/account/sell', {data: shop});
+  assert.equal(opened.status(), 200);
+  const {handle} = (await opened.json()).seller.shop;
+  assert.match(handle, /^[a-z0-9]{12}$/);
+  return {path: '/api/studios/shop-' + handle, url: '/?view=studio&studio=shop-' + handle, legacyPath: '/api/studios/shop-' + user.id};
 }
 
 test('resposta atrasada de A preserva o perfil e as avaliações de B', async t => {

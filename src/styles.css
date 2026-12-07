@@ -243,7 +243,8 @@ dialog p { line-height: 1.45; overflow-wrap: anywhere; }
 .listing-details label { margin-top: 8px; }
 .studio-profile { max-width: 65ch; margin-bottom: 2rem; overflow-wrap: anywhere; }
 .studio-profile h1 { font-size: clamp(2.25rem, 5vw, 4rem); }
-.studio-heading { display: flex; align-items: center; gap: .75rem; }
+.studio-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.shop-review-name { display: flex; align-items: center; gap: 8px; }
 .studio-heading h1 { min-width: 0; }
 .studio-rating { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .studio-rating span, .studio-reviews li div > span { color: #82520c; }

@@ -110,3 +110,50 @@ test('a gravação com versão esperada recusa uma avaliação alterada em outra
   const publicView = await (await fetch(route)).json();
   assert(!('version' in publicView.reviews[0]));
 });
+
+test('o ateliê usa um identificador público, aceita o link antigo e guarda a foto', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'studio-reviews-'));
+  const api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: join(dir, 'reviews.sqlite')});
+  const server = api.app.listen(0, '127.0.0.1');
+  t.after(async () => {
+    await server[Symbol.asyncDispose]();
+    await api.close();
+    await rm(dir, {recursive: true, force: true});
+  });
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const account = await fetch(base + '/account/register', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({email: 'ateliê@example.test', password: 'local-test-only'}),
+  });
+  const cookie = account.headers.getSetCookie()[0].split(';')[0];
+  const {user} = await account.json();
+  const sell = body => fetch(base + '/account/sell', {
+    method: 'POST', headers: {'Content-Type': 'application/json', cookie},
+    body: JSON.stringify({name: 'Ateliê da Foto', country: 'BR', city: 'Rio de Janeiro', story: '', handmade: true, ...body}),
+  });
+  const photo = 'data:image/png;base64,iVBORw0KGgo=';
+  assert.equal((await sell({photo: 'data:text/html;base64,PGI+'})).status, 400);
+  const {seller} = await (await sell({photo})).json();
+  assert.match(seller.shop.handle, /^[a-z0-9]{12}$/);
+  assert.equal(seller.shop.photo, photo);
+  assert.equal((await (await sell({})).json()).seller.shop.photo, photo);
+
+  const studio = '/studios/shop-' + seller.shop.handle;
+  const profile = await (await fetch(base + studio)).json();
+  assert.deepEqual(profile, {maker: 'Ateliê da Foto', story: '', city: 'Rio de Janeiro', country: 'BR',
+    key: 'shop-' + seller.shop.handle, photo});
+  assert.equal((await saveProfile(base, cookie, {firstName: 'Dona', lastName: 'Foto'})).status, 200);
+  const saved = await fetch(base + studio + '/reviews', {
+    method: 'PUT', headers: {'Content-Type': 'application/json', cookie}, body: JSON.stringify({stars: 4, comment: 'Ok'}),
+  });
+  assert.equal(saved.status, 200);
+  const publicReviews = await (await fetch(base + studio + '/reviews')).json();
+  assert.equal(publicReviews.reviews.length, 1);
+  assert(!JSON.stringify(profile).includes(user.id) && !JSON.stringify(publicReviews).includes(user.id));
+
+  const legacy = await (await fetch(base + '/studios/shop-' + user.id)).json();
+  assert.equal(legacy.key, 'shop-' + seller.shop.handle);
+  assert.deepEqual(await (await fetch(base + '/studios/shop-' + user.id + '/reviews')).json(), publicReviews);
+  assert.equal((await fetch(base + '/studios/shop-zzzzzzzzzzzz')).status, 404);
+});

@@ -7,7 +7,8 @@ import SellerDashboard from './SellerDashboard.jsx';
 import { readWithRetry, requestApi, serverMessage } from './api.js';
 import { BuyerOrders, Cart } from './Commerce.jsx';
 import { remainingStock } from './commerce.js';
-import { countries, displayCurrencies, displayPrice, itemCopy, locales, seed, studioKey } from './catalog.js';
+import { countries, demoStudioPhotos, displayCurrencies, displayPrice, itemCopy, locales, seed, studioKey } from './catalog.js';
+import Avatar from './Avatar.jsx';
 import { translate } from './i18n.js';
 import { detectDeviceLanguage, loadDemo, saveDemo } from './storage.js';
 
@@ -147,7 +148,15 @@ export default function App() {
     window.addEventListener('online', refreshOnFocus);
     setStudioInfo(previous => ({key, status: 'loading', profile: previous?.key === key ? previous.profile : null}));
     readWithRetry('/studios/' + encodeURIComponent(key), controller.signal).then(profile => {
-      if (!controller.signal.aborted) setStudioInfo({key, status: 'ready', profile});
+      if (controller.signal.aborted) return;
+      if (profile.key && profile.key !== key) {
+        // Older links carry the account id; swap them for the public studio link.
+        const url = new URL(window.location.href);
+        url.searchParams.set('studio', profile.key);
+        window.history.replaceState(window.history.state, '', url);
+        setBuyerSearch(url.search);
+      }
+      setStudioInfo({key: profile.key ?? key, status: 'ready', profile});
     }).catch(error => {
       if (!controller.signal.aborted) setStudioInfo(previous => ({
         key, status: error.status === 404 ? 'missing' : 'failed',
@@ -562,6 +571,7 @@ export default function App() {
           }}>{text('Voltar ao catálogo')}</a>
           {profile ? <>
             <div className="studio-heading">
+              <Avatar photo={profile.photo ?? demoStudioPhotos[key]} name={profile.maker} size="large" />
               <h1 ref={studioHeading} tabIndex={-1}>{profile.maker}</h1>
               {(loadedStudio?.profile || publicItem) && <StudioReviews key={key} studioId={key} maker={profile.maker}
                 user={account.user} locale={locale} text={text} onAuthenticate={authenticate} onGoogle={authenticateGoogle} onEditProfile={editProfile} />}

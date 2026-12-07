@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import AccountLogin from './AccountLogin.jsx';
 import { serverMessage } from './api.js';
-import Avatar from './Avatar.jsx';
-import { prepareAvatar } from './storage.js';
+import Avatar, { PhotoPicker } from './Avatar.jsx';
 
 function ProfileForm({profile, text, onSave, onCancel}) {
   const [busy, setBusy] = useState(false);
@@ -10,17 +9,6 @@ function ProfileForm({profile, text, onSave, onCancel}) {
   // undefined keeps the saved photo, '' removes it and a data URL replaces it.
   const [photo, setPhoto] = useState();
   const shown = photo === undefined ? profile?.photo : photo;
-  async function choosePhoto(event) {
-    const [file] = event.currentTarget.files;
-    event.currentTarget.value = '';
-    if (!file) return;
-    try {
-      setPhoto(await prepareAvatar(file));
-      setError('');
-    } catch {
-      setError('Não foi possível ler esta imagem. Escolha outra.');
-    }
-  }
   async function submit(event) {
     event.preventDefault();
     setBusy(true);
@@ -37,13 +25,8 @@ function ProfileForm({profile, text, onSave, onCancel}) {
     <form className="form" onSubmit={submit} aria-labelledby="profile-title">
       <h2 id="profile-title">{text('Editar perfil')}</h2>
       <p className="meta">{text('Seu nome aparece nas avaliações que você publicar.')}</p>
-      <div className="profile-photo">
-        <Avatar photo={shown} name={profile ? profile.firstName + ' ' + profile.lastName : ''} size="large" />
-        <label className="secondary">{text(shown ? 'Trocar foto' : 'Adicionar foto')}
-          <input type="file" accept="image/png,image/jpeg,image/webp" onChange={choosePhoto} disabled={busy} />
-        </label>
-        {shown && <button type="button" className="plain" disabled={busy} onClick={() => setPhoto('')}>{text('Remover foto')}</button>}
-      </div>
+      <PhotoPicker photo={shown} name={profile ? profile.firstName + ' ' + profile.lastName : ''} disabled={busy} text={text}
+        onChange={value => { setPhoto(value); setError(''); }} onError={setError} />
       <div className="row">
         <label>{text('Nome')}<input name="firstName" defaultValue={profile?.firstName} autoComplete="given-name" maxLength={40} required /></label>
         <label>{text('Sobrenome')}<input name="lastName" defaultValue={profile?.lastName} autoComplete="family-name" maxLength={40} required /></label>
