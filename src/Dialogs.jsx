@@ -416,7 +416,14 @@ export default function Dialogs({ showStudioLink, onStudio, view, location, item
   }
 
   return (
-    <dialog ref={dialogRef} aria-labelledby="panel-title" onClose={() => onView(null)}>
+    <dialog ref={dialogRef} aria-labelledby="panel-title" onClose={() => onView(null)} onClick={event => {
+      const brand = document.querySelector('a.brand');
+      if (event.target !== event.currentTarget || !brand) return;
+      const {left, right, top, bottom} = brand.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) return;
+      close();
+      brand.click();
+    }}>
       <button className="close" type="button" aria-label={text('Fechar')} onClick={close}>×</button>
       {content}
     </dialog>

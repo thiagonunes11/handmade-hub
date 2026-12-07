@@ -704,3 +704,20 @@ test('rascunho após falha não sobrescreve sem aviso a avaliação salva em out
   assert.equal(current.reviews[0].stars, 2);
   assert.equal(current.reviews[0].comment, 'Rascunho antigo');
 });
+
+for (const [width, ip] of [[390, '203.0.113.21'], [1440, '203.0.113.22']]) {
+  test('o logo leva à home com Editar loja aberto a ' + width + ' px', async t => {
+    const page = await openPage(t, 'pt-BR', width, {'X-Forwarded-For': ip});
+    await createStudio(page.request, 'Ateliê do logo ' + width);
+    await page.goto('/?view=account');
+    await page.getByRole('button', {name: 'Painel do vendedor'}).click();
+    await page.getByRole('button', {name: 'Editar loja'}).click();
+    const heading = page.getByRole('heading', {name: 'Editar loja'});
+    await heading.waitFor();
+    // Clique real do mouse: o actionability do Playwright recusa alvos cobertos pelo dialog modal.
+    const box = await page.locator('a.brand').boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await heading.waitFor({state: 'detached'});
+    assert.equal(await page.locator('header.top--seller').count(), 0);
+  });
+}
