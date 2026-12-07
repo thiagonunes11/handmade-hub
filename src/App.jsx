@@ -60,13 +60,15 @@ export default function App() {
   const [category, setCategory] = useState('Todas');
   const [query, setQuery] = useState('');
   const [buyerSearch, setBuyerSearch] = useState(() => window.location.search);
+  const [localStudio, setLocalStudio] = useState(() => window.history.state?.localStudio);
+  const [profileAttempt, setProfileAttempt] = useState(0);
   const [studioInfo, setStudioInfo] = useState(null);
   const params = new URLSearchParams(buyerSearch);
   const page = params.get('view');
-  const buyerView = buyerPages.has(page) ? page : 'explore';
+  const buyerView = localStudio ? 'studio' : buyerPages.has(page) ? page : 'explore';
   const studio = buyerView === 'studio';
-  const key = studio ? params.get('studio') : null;
-  const sellerStudio = key?.startsWith('shop-');
+  const key = studio ? localStudio ?? params.get('studio') : null;
+  const sellerStudio = !localStudio && key?.startsWith('shop-');
   const [filters, setFilters] = useState(defaultFilters);
   const [view, setView] = useState(null);
   const [notice, setNotice] = useState('');
@@ -87,6 +89,7 @@ export default function App() {
   useEffect(() => {
     function restorePage() {
       setView(null);
+      setLocalStudio(window.history.state?.localStudio);
       setBuyerSearch(window.location.search);
     }
     window.addEventListener('popstate', restorePage);
@@ -135,10 +138,13 @@ export default function App() {
     requestApi('/studios/' + encodeURIComponent(key), undefined, controller.signal).then(profile => {
       if (!controller.signal.aborted) setStudioInfo({key, profile});
     }).catch(error => {
-      if (!controller.signal.aborted) setStudioInfo({key, error: error.message});
+      if (!controller.signal.aborted) setStudioInfo(previous => ({
+        key, error: error.message,
+        profile: previous?.key === key && error.message !== 'studio_unavailable' ? previous.profile : null,
+      }));
     });
     return () => controller.abort();
-  }, [key, sellerStudio, published]);
+  }, [key, sellerStudio, published, profileAttempt]);
 
   function updateDemo(changes) {
     const next = {...demoRef.current, ...changes};
@@ -161,7 +167,7 @@ export default function App() {
   const cartCount = demo.cart.reduce((total, line) => total + line.quantity, 0);
   const needle = normalize(query.trim());
   const visibleItems = items.filter(item => {
-    if (studio) return studioKey(item) === key;
+    if (studio) return Boolean(item.legacy) === Boolean(localStudio) && studioKey(item) === key;
     if (buyerView === 'saved') return demo.favorites.includes(item.id);
     if (!exploring || remainingStock(item) === 0) return false;
     return item.country === country &&
@@ -172,11 +178,11 @@ export default function App() {
       normalize([item.title, item.maker, text(item.category), item.city].join(' ')).includes(needle);
   });
   const publicItem = studio && visibleItems.find(item => !item.legacy);
-  const loadedStudio = studioInfo?.key === key ? studioInfo : null;
+  const loadedStudio = !localStudio && studioInfo?.key === key ? studioInfo : null;
   const profile = studio && (loadedStudio?.profile ?? publicItem ?? visibleItems[0]);
-  const studioLoading = sellerStudio ? !loadedStudio : catalogStatus === 'loading';
+  const studioLoading = !localStudio && (sellerStudio ? !loadedStudio : catalogStatus === 'loading');
   const studioUnavailable = sellerStudio ? loadedStudio?.error && loadedStudio.error !== 'studio_unavailable'
-    : catalogStatus === 'error' && key;
+    : !localStudio && catalogStatus === 'error' && key;
   const studioMessage = studioLoading ? 'Carregando ateliê…'
     : studioUnavailable ? 'Não foi possível conectar ao servidor. Tente novamente.' : 'Ateliê não encontrado.';
   const studioReady = Boolean(profile) || !studioLoading;
@@ -223,10 +229,11 @@ export default function App() {
     url.searchParams.delete('studio');
     if (buyerPages.has(next)) url.searchParams.set('view', next);
     else url.searchParams.delete('view');
-    if (url.search !== window.location.search) {
+    if (localStudio || url.search !== window.location.search) {
       url.hash = '';
       window.history.pushState(null, '', url);
     }
+    setLocalStudio(null);
     setBuyerSearch(url.search);
   }
 
@@ -243,12 +250,14 @@ export default function App() {
     window.scrollTo(0, 0);
   }
 
-  function openStudio(event) {
-    if (!isPlainClick(event)) return;
+  function openStudio(event, localKey) {
+    if (!localKey && !isPlainClick(event)) return;
     event.preventDefault();
     setView(null);
     pendingStudioFocus.current = true;
-    window.history.pushState(null, '', event.currentTarget.href);
+    if (localKey) window.history.pushState({localStudio: localKey}, '');
+    else window.history.pushState(null, '', event.currentTarget.href);
+    setLocalStudio(localKey);
     setBuyerSearch(window.location.search);
     requestAnimationFrame(() => window.scrollTo(0, 0));
   }
@@ -519,8 +528,14 @@ export default function App() {
             <p className="meta">{profile.shopCity ?? profile.city} · {countryName(profile.shopCountry ?? profile.country)}</p>
             {profile.story && <><h2>{text('Sobre o ateliê')}</h2><p className="studio-story">{profile.story}</p></>}
           </> : <h1 ref={studioHeading} tabIndex={-1}>{text(studioMessage)}</h1>}
+          {sellerStudio && studioUnavailable && <>
+            {profile && <p role="alert">{text(studioMessage)}</p>}
+            <button type="button" className="secondary" onClick={() => setProfileAttempt(n => n + 1)}>
+              {text('Tentar novamente')}
+            </button>
+          </>}
         </section>}
-        {studio && (profile || studioUnavailable) && catalogStatus !== 'ready' && (
+        {studio && !localStudio && (profile || studioUnavailable) && catalogStatus !== 'ready' && (
           <section aria-label={text('Peças do ateliê')}>
             {catalogStatus === 'loading' ? <p role="status">{text('Carregando peças…')}</p> : <>
               <p role="alert">{text('Não foi possível carregar as peças.')}</p>
@@ -529,7 +544,7 @@ export default function App() {
           </section>
         )}
         {!isSeller && (exploring || buyerView === 'saved' ||
-          (profile && (catalogStatus === 'ready' || (published && visibleItems.length)))) && <Catalog
+          (profile && (localStudio || catalogStatus === 'ready' || (published && visibleItems.length)))) && <Catalog
           items={visibleItems} locale={locale} text={text} currency={currency} converted={converted}
           query={query} category={category} buyerView={buyerView} favorites={demo.favorites}
           onSearch={setQuery} onCategory={setCategory}

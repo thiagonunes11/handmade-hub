@@ -69,6 +69,11 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 - Em produção, foram verificados o frontend, o catálogo conectado ao Supabase, a proteção de pedidos e a entrada de login com Firebase. A verificação do Google foi até a tela de seleção da conta. A autorização com uma conta Google real fica pendente de um teste de ponta a ponta com um usuário de teste.
 - Pagamento, frete e conversão cambial são simulados. O cadastro de loja dispensa documentos e dados bancários. A publicação de anúncios e os pedidos do MVP não envolvem cobranças reais.
 
+## Revisão da página de ateliê
+
+- Uma falha temporária na atualização do perfil mantém a avaliação em edição. O comprador pode repetir a consulta na página do ateliê.
+- Anúncios antigos salvos no navegador abrem o ateliê local por um botão. Anúncios do catálogo público continuam oferecendo um link compartilhável.
+
 ## Referências de produto
 
 - O cadastro do Handmade Hub segue a abertura de ateliê do Etsy como referência, com registro de loja e primeiro anúncio. Os guias do Mercado Livre e da Amazon ajudaram a identificar quais etapas pertencem a uma operação comercial real. [Etsy](https://help.etsy.com/hc/en-us/articles/115015672808-How-to-Open-an-Etsy-Shop) · [Mercado Livre](https://vendedores.mercadolivre.com.br/nota/como-validar-passo-a-passo-a-identidade-da-sua-empresa?guideKeyId=GE70&moduleKeyId=MO332) · [Amazon](https://venda.amazon.com.br/guia-cadastro-vendedor-amazon)

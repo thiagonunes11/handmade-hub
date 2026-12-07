@@ -383,10 +383,12 @@ export default function Dialogs({ showStudioLink, onStudio, view, location, item
         onAdd={(product, personalization) => { if (onAdd(product, personalization)) close(); }}
       />
       {showStudioLink && <div className="actions">
-        <a className="secondary studio-link" href={'?view=studio&studio=' + encodeURIComponent(studioKey(item))}
+        {item.legacy ? <button type="button" className="secondary" onClick={event => onStudio(event, studioKey(item))}>
+          {text('Ver ateliê')}
+        </button> : <a className="secondary studio-link" href={'?view=studio&studio=' + encodeURIComponent(studioKey(item))}
           onClick={onStudio}>
           {text('Ver ateliê')}
-        </a>
+        </a>}
       </div>}
       {view.error && <p className="form-error" role="alert">{text(view.error)}</p>}
     </>;

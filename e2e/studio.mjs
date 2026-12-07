@@ -243,6 +243,21 @@ test('link da loja mantém perfil e avaliações após renomear e separa o ateli
   await guest.getByText('Este ateliê ainda não tem peças na vitrine.').waitFor();
   await guest.locator('.studio-rating').click();
   await guest.getByText('Avaliação da loja cadastrada').waitFor();
+  await page.goto(share);
+  await page.getByText('Este ateliê ainda não tem peças na vitrine.').waitFor();
+  await page.locator('.studio-rating').click();
+  const comment = page.getByLabel('Comentário (opcional)');
+  await comment.fill('Rascunho durante a atualização');
+  const profilePath = '**/api/studios/shop-' + item.shopId;
+  await page.route(profilePath, route => route.fulfill({status: 503, json: {error: 'server_error'}}), {times: 1});
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const retry = page.locator('.studio-profile button').filter({hasText: 'Tentar novamente'});
+  await retry.waitFor();
+  assert.equal(await comment.inputValue(), 'Rascunho durante a atualização');
+  await page.keyboard.press('Escape');
+  await retry.click();
+  await retry.waitFor({state: 'detached'});
+  await page.getByRole('heading', {name: 'Loja renomeada'}).waitFor();
   await guest.goto(studio);
   await guest.getByRole('heading', {name: 'Trama Carioca'}).waitFor();
   assert.equal(await guest.locator('.item-open').filter({hasText: item.title}).count(), 0);
@@ -289,4 +304,27 @@ test('vendedores antigos homônimos têm páginas e avaliações próprias antes
   await guest.goto(share);
   await guest.getByRole('heading', {name: 'Loja do primeiro vendedor'}).waitFor();
   await guest.locator('.studio-rating').filter({hasText: '★ 4 (1)'}).waitFor();
+});
+
+test('ateliê salvo no navegador abre localmente e respeita o histórico', async t => {
+  const page = await openPage(t, 'pt-BR', 390);
+  const sample = (await (await page.request.get('/api/listings')).json())[0];
+  const local = {...sample, id: 'local-1', maker: 'Ateliê local', title: 'Peça local', translations: null};
+  await page.addInitScript(item => localStorage.setItem('handmade-hub-demo-v1',
+    JSON.stringify({items: [item], favorites: [item.id]})), local);
+  await page.route('**/api/listings', route => route.fulfill({status: 503, json: {error: 'server_error'}}));
+  await page.goto('/?view=saved');
+  await page.locator('.item-open').click();
+  const dialog = page.getByRole('dialog');
+  assert.equal(await dialog.getByRole('link', {name: 'Ver ateliê'}).count(), 0);
+  await dialog.getByRole('button', {name: 'Ver ateliê'}).click();
+  const heading = page.getByRole('heading', {name: local.maker, exact: true});
+  await heading.waitFor();
+  await page.locator('.item-open').filter({hasText: local.title}).waitFor();
+  assert.equal(page.url(), origin + '/?view=saved');
+  await page.goBack();
+  await page.locator('.item-open').waitFor();
+  assert.equal(await heading.count(), 0);
+  await page.goForward();
+  await heading.waitFor();
 });
