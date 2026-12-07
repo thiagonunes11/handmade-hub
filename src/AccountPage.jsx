@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import AccountLogin from './AccountLogin.jsx';
 import { serverMessage } from './api.js';
 import Avatar, { PhotoPicker } from './Avatar.jsx';
+import BackToAccount from './BackToAccount.jsx';
 
 function ProfileForm({profile, text, onSave, onCancel}) {
   const [busy, setBusy] = useState(false);
@@ -63,6 +64,7 @@ export default function AccountPage({account, ready, editing, text, onAuthentica
               name={account.user.profile.firstName + ' ' + account.user.profile.lastName} /><strong>{account.user.profile.firstName} {account.user.profile.lastName}</strong></p>}
             <p className="account-email">{account.user.email}</p>
           </>}
+          {editing && <BackToAccount text={text} onClick={() => onEditProfile(false)} />}
           {editing ? <ProfileForm key={account.user.id} profile={account.user.profile} text={text}
             onSave={onSaveProfile} onCancel={() => onEditProfile(false)} /> : <div className="account-page-links">
             <button type="button" className="secondary" onClick={() => onEditProfile(true)}>
@@ -78,7 +80,7 @@ export default function AccountPage({account, ready, editing, text, onAuthentica
               <span>{text(account.seller ? 'Gerencie seus anúncios e vendas.' : 'Cadastre seu ateliê e publique suas peças.')}</span>
             </button>
           </div>}
-          {!editing && <button type="button" className="plain" onClick={onSignOut}>{text('Sair da conta')}</button>}
+          {!editing && <button type="button" className="secondary sign-out" onClick={onSignOut}>{text('Sair da conta')}</button>}
         </>
       ) : (
         <AccountLogin page text={text} intent="account-page" onAuthenticate={onAuthenticate} onGoogle={onGoogle} />

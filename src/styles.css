@@ -81,7 +81,7 @@ a { color: inherit; }
 .account-page-links button { display: grid; gap: 4px; text-align: left; padding: 13px; }
 .account-page-links button:hover { background: var(--paper); }
 .account-page-links span { color: var(--muted); font-size: .9rem; font-weight: 500; }
-.seller-back { margin: -7px 0 9px; padding-inline: 0; color: var(--blue); font-size: .9rem; font-weight: 800; }
+.back-to-account { margin: -7px 0 9px; padding-inline: 0; color: var(--blue); font-size: .9rem; font-weight: 800; }
 .seller-login-intro { margin: 9px 0 0; color: var(--muted); }
 .location, .plain { background: transparent; border: 0; color: var(--ink); min-height: 44px; padding: 5px 9px; }
 .location {

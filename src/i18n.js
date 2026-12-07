@@ -178,7 +178,7 @@ const translations = {
   "Não foi possível conectar ao servidor. Tente novamente.": ["Could not connect to the server. Try again.", "No se pudo conectar al servidor. Inténtalo de nuevo."],
   "Vender": ["Sell", "Vender"],
   "Crie sua conta para publicar sua primeira peça.": ["Create an account to list your first item.", "Crea una cuenta para publicar tu primera pieza."],
-  "Voltar às compras": ["Back to shopping", "Volver a las compras"],
+  "Voltar para Minha conta": ["Back to My account", "Volver a Mi cuenta"],
   "Meus anúncios": ["My listings", "Mis anuncios"],
   "Editar anúncio": ["Edit listing", "Editar anuncio"],
   "Pausar anúncio": ["Pause listing", "Pausar anuncio"],

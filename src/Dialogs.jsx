@@ -334,7 +334,7 @@ export default function Dialogs({ showStudioLink, onStudio, view, location, item
         {account.user && <button type="button" className="secondary" onClick={onEditProfile}>{text('Editar perfil')}</button>}
         <button className="secondary" onClick={() => { onOrders(); close(); }}>{text('Meus pedidos')}</button>
         <button type="button" className="secondary" onClick={onSell}>{text(account.seller ? 'Painel do vendedor' : 'Abrir minha loja')}</button>
-        {account.user && <button className="plain" onClick={onSignOut}>{text('Sair da conta')}</button>}
+        {account.user && <button type="button" className="secondary" onClick={onSignOut}>{text('Sair da conta')}</button>}
       </div>
     </>;
   } else if (view?.type === 'shop-setup') {

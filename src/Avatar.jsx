@@ -24,6 +24,6 @@ export function PhotoPicker({photo, name, disabled, text, onChange, onError}) {
     <label className="secondary">{text(photo ? 'Trocar foto' : 'Adicionar foto')}
       <input type="file" accept="image/png,image/jpeg,image/webp" onChange={choose} disabled={disabled} />
     </label>
-    {photo && <button type="button" className="plain" disabled={disabled} onClick={() => onChange('')}>{text('Remover foto')}</button>}
+    {photo && <button type="button" className="secondary" disabled={disabled} onClick={() => onChange('')}>{text('Remover foto')}</button>}
   </div>;
 }

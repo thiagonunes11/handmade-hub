@@ -294,6 +294,14 @@ export default function App() {
     requestAnimationFrame(() => window.scrollTo(0, 0));
   }
 
+  function backToAccount() {
+    setView(null);
+    if (demoRef.current.role === 'seller') updateDemo({role: 'buyer'});
+    setEditingProfile(false);
+    navigateBuyer('account');
+    window.scrollTo(0, 0);
+  }
+
   function changeRole(role) {
     setView(null);
     updateDemo({role});
@@ -532,7 +540,7 @@ export default function App() {
           <SellerDashboard
             items={sellerItems} orders={account.orders} seller={account.seller} locale={locale} text={text}
             onList={() => setView({type: 'sell'})} onItem={id => setView({type: 'seller-product', id})}
-            onShop={() => changeRole('buyer')} onComplete={completeOrderItem}
+            onAccount={backToAccount} onComplete={completeOrderItem}
             onEdit={id => setView({type: 'edit-listing', id})} onPause={setListingPaused}
             onSetup={() => setView({type: 'shop-setup'})} countryName={countryName}
           />
@@ -566,7 +574,7 @@ export default function App() {
         )}
         {!isSeller && buyerView === 'orders' && <BuyerOrders
           key={account.user?.id ?? 'guest'} user={account.user} references={demo.orders} locale={locale} text={text}
-          onSignIn={() => setView({type: 'login', intent: 'orders'})}
+          onSignIn={() => setView({type: 'login', intent: 'orders'})} onAccount={backToAccount}
         />}
         {studio && <section className="studio-profile">
           <a href="./" onClick={event => {

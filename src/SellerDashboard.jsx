@@ -1,14 +1,13 @@
+import BackToAccount from './BackToAccount.jsx';
 import { formatPrice } from './catalog.js';
 import { ProductPhoto } from './Catalog.jsx';
 import { ProductionTime } from './Commerce.jsx';
 import { formatAmount, fulfillmentFor, fulfillmentLabel, remainingStock } from './commerce.js';
 
-export default function SellerDashboard({ items, orders, seller, locale, text, onList, onItem, onShop, onComplete, onEdit, onPause, countryName, onSetup }) {
+export default function SellerDashboard({ items, orders, seller, locale, text, onList, onItem, onAccount, onComplete, onEdit, onPause, countryName, onSetup }) {
   return (
     <section className="seller-dashboard" aria-labelledby="seller-title">
-      <button type="button" className="plain seller-back" onClick={onShop}>
-        <span aria-hidden="true">←</span> {text('Voltar às compras')}
-      </button>
+      <BackToAccount text={text} onClick={onAccount} />
       <div className="seller-heading">
         <div>
           {seller.shop && <p className="seller-shop-name"><strong>{seller.shop.name}</strong> · {seller.shop.city}, {countryName(seller.shop.country)}</p>}

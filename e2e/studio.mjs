@@ -794,3 +794,25 @@ test('o link antigo com o id da conta troca o endereço pelo link público', asy
   await page.reload();
   await page.getByRole('heading', {name: 'Ateliê do Link Antigo', exact: true}).waitFor();
 });
+
+test('as opções de Minha conta voltam para Minha conta', async t => {
+  const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.25'});
+  await createStudio(page.request, 'Ateliê da Volta');
+  await page.goto('/?view=account');
+  const title = page.getByRole('heading', {name: 'Minha conta'});
+  const back = page.getByRole('button', {name: 'Voltar para Minha conta'});
+  for (const option of ['Editar perfil', 'Meus pedidos', 'Painel do vendedor']) {
+    await title.waitFor();
+    await page.getByRole('button', {name: option}).click();
+    await back.click();
+    await title.waitFor();
+    assert.equal(await page.locator('header.top--seller').count(), 0);
+  }
+  assert.equal(await page.getByRole('button', {name: 'Voltar às compras'}).count(), 0);
+  // Sair da conta e Remover foto têm aparência de botão, não de link.
+  assert.match(await page.getByRole('button', {name: 'Sair da conta'}).getAttribute('class'), /\bsecondary\b/);
+  await page.getByRole('button', {name: 'Editar perfil'}).click();
+  await page.getByLabel('Adicionar foto').setInputFiles({name: 'foto.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')});
+  assert.match(await page.getByRole('button', {name: 'Remover foto'}).getAttribute('class'), /\bsecondary\b/);
+});
