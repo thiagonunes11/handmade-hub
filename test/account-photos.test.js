@@ -94,9 +94,12 @@ test('salvar só o texto do perfil enquanto outra requisição troca a foto mant
   assert.equal((await send('PUT', '/account/profile', {...profile, photo: image})).status, 200);
   const held = holdNextTransaction(failWrites);
   const textOnly = send('PUT', '/account/profile', {...profile, phone: '123'});
-  await held.reached;
-  assert.equal((await send('PUT', '/account/profile', {...profile, photo: image})).status, 200);
-  held.release();
+  try {
+    await held.reached;
+    assert.equal((await send('PUT', '/account/profile', {...profile, photo: image})).status, 200);
+  } finally {
+    held.release();
+  }
   assert.equal((await textOnly).status, 200);
   const saved = await db.one('SELECT photo, phone FROM handmade.account_details');
   assert.deepEqual({...saved}, {photo: 'foto-2.png', phone: '123'});
@@ -110,9 +113,12 @@ test('trocas simultâneas da foto do ateliê não deixam arquivos órfãos', asy
   assert.equal((await send('POST', '/account/sell', shop)).status, 200);
   const held = holdNextTransaction(failWrites);
   const first = send('POST', '/account/sell', shop);
-  await held.reached;
-  assert.equal((await send('POST', '/account/sell', shop)).status, 200);
-  held.release();
+  try {
+    await held.reached;
+    assert.equal((await send('POST', '/account/sell', shop)).status, 200);
+  } finally {
+    held.release();
+  }
   assert.equal((await first).status, 200);
   const {photo} = await db.one('SELECT photo FROM handmade.studio_profiles');
   assert.deepEqual([...photos.removed].sort(), photos.written.filter(key => key !== photo).sort());
