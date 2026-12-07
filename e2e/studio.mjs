@@ -721,3 +721,25 @@ for (const [width, ip] of [[390, '203.0.113.21'], [1440, '203.0.113.22']]) {
     assert.equal(await page.locator('header.top--seller').count(), 0);
   });
 }
+
+test('o lápis edita a versão mostrada depois de outra sessão salvar', async t => {
+  const page = await openPage(t, 'pt-BR', 390);
+  const {path} = await createStudio(page.request, 'Ateliê do Lápis');
+  const reviews = path + '/reviews';
+  const first = await page.request.put(reviews, {data: {stars: 4, comment: 'Primeira versão', expected: null}});
+  const {version} = (await first.json()).reviews.find(review => review.mine);
+  await page.goto(path.replace('/api/studios/', '/?view=studio&studio='));
+  await page.locator('.studio-rating').click();
+  await page.locator('.studio-reviews li').getByText('Primeira versão').waitFor();
+  assert.equal((await page.request.put(reviews, {data: {stars: 5, comment: 'Salva em outra sessão', expected: version}})).status(), 200);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.locator('.studio-reviews li').getByText('Salva em outra sessão').waitFor();
+  await page.getByRole('button', {name: 'Editar avaliação'}).click();
+  const comment = page.getByLabel('Comentário (opcional)');
+  assert.equal(await comment.inputValue(), 'Salva em outra sessão');
+  await comment.fill('Editada pelo lápis');
+  const saved = page.waitForResponse(response => response.url().endsWith(reviews) && response.request().method() === 'PUT');
+  await page.getByRole('button', {name: 'Salvar avaliação'}).click();
+  assert.equal((await saved).status(), 200);
+  await page.locator('.studio-reviews li').getByText('Editada pelo lápis').waitFor();
+});

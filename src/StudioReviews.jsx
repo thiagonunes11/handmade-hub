@@ -156,7 +156,12 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
               {review.comment && <p>{review.comment}</p>}
             </div>
             {review.mine && !formOpen && <button type="button" className="review-edit plain" aria-label={text('Editar avaliação')}
-              title={text('Editar avaliação')} onClick={() => { setEditing(true); setSubmission(null); }}>
+              title={text('Editar avaliação')} onClick={() => {
+                // The form opens with the review listed now, so the save must expect that version.
+                baseVersion.current = review.version;
+                setEditing(true);
+                setSubmission(null);
+              }}>
               <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2"
                 strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
             </button>}
