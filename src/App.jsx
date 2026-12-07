@@ -532,7 +532,7 @@ export default function App() {
           <SellerDashboard
             items={sellerItems} orders={account.orders} seller={account.seller} locale={locale} text={text}
             onList={() => setView({type: 'sell'})} onItem={id => setView({type: 'seller-product', id})}
-            onShop={() => changeRole('buyer')} onSignOut={signOut} onComplete={completeOrderItem}
+            onShop={() => changeRole('buyer')} onComplete={completeOrderItem}
             onEdit={id => setView({type: 'edit-listing', id})} onPause={setListingPaused}
             onSetup={() => setView({type: 'shop-setup'})} countryName={countryName}
           />

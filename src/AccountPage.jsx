@@ -48,7 +48,7 @@ export default function AccountPage({account, ready, editing, text, onAuthentica
   }, [ready, account.user?.id]);
 
   return (
-    <section ref={section} className="account-page" aria-labelledby="account-title" aria-busy={!ready}>
+    <section ref={section} className="account-page" aria-labelledby={editing && account.user ? 'profile-title' : 'account-title'} aria-busy={!ready}>
       {!ready ? (
         <>
           <h1 id="account-title">{text('Minha conta')}</h1>
@@ -56,10 +56,13 @@ export default function AccountPage({account, ready, editing, text, onAuthentica
         </>
       ) : account.user ? (
         <>
-          <h1 id="account-title" tabIndex={-1}>{text('Minha conta')}</h1>
-          {account.user.profile && <p className="account-name"><Avatar photo={account.user.profile.photo}
-            name={account.user.profile.firstName + ' ' + account.user.profile.lastName} /><strong>{account.user.profile.firstName} {account.user.profile.lastName}</strong></p>}
-          <p className="account-email">{account.user.email}</p>
+          {/* While the profile is edited, the page shows only its form. */}
+          {!editing && <>
+            <h1 id="account-title" tabIndex={-1}>{text('Minha conta')}</h1>
+            {account.user.profile && <p className="account-name"><Avatar photo={account.user.profile.photo}
+              name={account.user.profile.firstName + ' ' + account.user.profile.lastName} /><strong>{account.user.profile.firstName} {account.user.profile.lastName}</strong></p>}
+            <p className="account-email">{account.user.email}</p>
+          </>}
           {editing ? <ProfileForm key={account.user.id} profile={account.user.profile} text={text}
             onSave={onSaveProfile} onCancel={() => onEditProfile(false)} /> : <div className="account-page-links">
             <button type="button" className="secondary" onClick={() => onEditProfile(true)}>

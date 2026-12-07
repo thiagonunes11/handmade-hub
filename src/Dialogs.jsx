@@ -417,12 +417,10 @@ export default function Dialogs({ showStudioLink, onStudio, view, location, item
 
   return (
     <dialog ref={dialogRef} aria-labelledby="panel-title" onClose={() => onView(null)} onClick={event => {
-      const brand = document.querySelector('a.brand');
-      if (event.target !== event.currentTarget || !brand) return;
-      const {left, right, top, bottom} = brand.getBoundingClientRect();
-      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) return;
-      close();
-      brand.click();
+      // A click on the backdrop (outside the panel) only closes the dialog, even over the logo.
+      if (event.target !== event.currentTarget) return;
+      const {left, right, top, bottom} = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
     }}>
       <button className="close" type="button" aria-label={text('Fechar')} onClick={close}>×</button>
       {content}

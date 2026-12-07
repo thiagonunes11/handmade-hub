@@ -286,7 +286,7 @@ dialog p { line-height: 1.45; overflow-wrap: anywhere; }
 }
 .seller-heading h1 { font-size: clamp(2.35rem, 5vw, 4.5rem); margin-top: 0; margin-bottom: 10px; }
 .seller-heading p { margin: 0; color: var(--muted); }
-.seller-account { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; font-size: .9rem; }
+.seller-account { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 14px; font-size: .9rem; }
 .seller-account span { overflow-wrap: anywhere; color: var(--muted); }
 .form-error, .form [role="alert"] { color: #8b261b; }
 .seller-heading .primary { min-height: 44px; flex-shrink: 0; }

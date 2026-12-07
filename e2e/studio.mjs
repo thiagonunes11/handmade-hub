@@ -706,21 +706,61 @@ test('rascunho após falha não sobrescreve sem aviso a avaliação salva em out
 });
 
 for (const [width, ip] of [[390, '203.0.113.21'], [1440, '203.0.113.22']]) {
-  test('o logo leva à home com Editar loja aberto a ' + width + ' px', async t => {
+  test('clicar fora de Editar loja só fecha o diálogo e o logo leva à home a ' + width + ' px', async t => {
     const page = await openPage(t, 'pt-BR', width, {'X-Forwarded-For': ip});
     await createStudio(page.request, 'Ateliê do logo ' + width);
     await page.goto('/?view=account');
     await page.getByRole('button', {name: 'Painel do vendedor'}).click();
-    await page.getByRole('button', {name: 'Editar loja'}).click();
+    const dashboard = page.locator('.seller-dashboard');
+    await dashboard.waitFor();
+    // E-mail e Editar loja ficam entre o nome do ateliê e o título, sem Sair da conta no painel.
+    const order = await dashboard.evaluate(section => ['.seller-shop-name', '.seller-account', '#seller-title']
+      .map(selector => section.querySelector(selector)).every((element, index, list) =>
+        element && (index === 0 || list[index - 1].compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)));
+    assert(order);
+    assert.equal(await dashboard.getByRole('button', {name: 'Sair da conta'}).count(), 0);
     const heading = page.getByRole('heading', {name: 'Editar loja'});
-    await heading.waitFor();
+    const openSetup = async () => {
+      await dashboard.getByRole('button', {name: 'Editar loja'}).click();
+      await heading.waitFor();
+    };
+    await openSetup();
     // Clique real do mouse: o actionability do Playwright recusa alvos cobertos pelo dialog modal.
-    const box = await page.locator('a.brand').boundingBox();
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    const dialogBox = await page.locator('dialog[open]').boundingBox();
+    await page.mouse.click(dialogBox.x + 12, dialogBox.y + 12);
+    assert.equal(await heading.count(), 1);
+    const brand = await page.locator('a.brand').boundingBox();
+    await page.mouse.click(brand.x + brand.width / 2, brand.y + brand.height / 2);
     await heading.waitFor({state: 'detached'});
+    assert.equal(await page.locator('header.top--seller').count(), 1);
+    await openSetup();
+    // Canto superior direito: fora do painel, que no celular fica preso à base da tela.
+    await page.mouse.click(page.viewportSize().width - 3, 3);
+    await heading.waitFor({state: 'detached'});
+    assert.equal(await page.locator('header.top--seller').count(), 1);
+    await page.locator('a.brand').click();
+    await dashboard.waitFor({state: 'detached'});
     assert.equal(await page.locator('header.top--seller').count(), 0);
   });
 }
+
+test('editar o perfil mostra só o formulário', async t => {
+  const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.24'});
+  const signup = await page.request.post('/api/account/register', {data: {email: 'perfil@example.test', password: randomUUID()}});
+  assert.equal(signup.status(), 200);
+  assert.equal((await page.request.put('/api/account/profile', {data: {firstName: 'Rita', lastName: 'Perfil'}})).status(), 200);
+  await page.goto('/?view=account');
+  const title = page.getByRole('heading', {name: 'Minha conta'});
+  await title.waitFor();
+  await page.getByRole('button', {name: 'Editar perfil'}).click();
+  await page.getByRole('heading', {name: 'Editar perfil'}).waitFor();
+  assert.equal(await title.count(), 0);
+  assert.equal(await page.getByText('perfil@example.test').count(), 0);
+  assert.equal(await page.locator('.account-name').count(), 0);
+  await page.getByRole('button', {name: 'Cancelar'}).click();
+  await title.waitFor();
+  await page.getByText('perfil@example.test').waitFor();
+});
 
 test('o lápis edita a versão mostrada depois de outra sessão salvar', async t => {
   const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.20'});
