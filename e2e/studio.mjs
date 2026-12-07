@@ -723,7 +723,7 @@ for (const [width, ip] of [[390, '203.0.113.21'], [1440, '203.0.113.22']]) {
 }
 
 test('o lápis edita a versão mostrada depois de outra sessão salvar', async t => {
-  const page = await openPage(t, 'pt-BR', 390);
+  const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.20'});
   const {path} = await createStudio(page.request, 'Ateliê do Lápis');
   const reviews = path + '/reviews';
   const first = await page.request.put(reviews, {data: {stars: 4, comment: 'Primeira versão', expected: null}});
@@ -745,7 +745,7 @@ test('o lápis edita a versão mostrada depois de outra sessão salvar', async t
 });
 
 test('o link antigo com o id da conta troca o endereço pelo link público', async t => {
-  const page = await openPage(t, 'pt-BR', 1440);
+  const page = await openPage(t, 'pt-BR', 1440, {'X-Forwarded-For': '203.0.113.23'});
   const {url, legacyPath} = await createStudio(page.request, 'Ateliê do Link Antigo');
   await page.goto(legacyPath.replace('/api/studios/', '/?view=studio&studio='));
   await page.getByRole('heading', {name: 'Ateliê do Link Antigo', exact: true}).waitFor();
