@@ -1023,3 +1023,42 @@ test('resposta atrasada ao salvar o perfil não restaura a conta depois de sair'
   assert.equal(await page.getByRole('button', {name: 'Sair da conta'}).count(), 0);
   assert.equal(await page.getByText('Perfil salvo.').count(), 0);
 });
+
+test('resposta atrasada ao salvar o perfil não restaura a conta depois de sair em outra aba', async t => {
+  const context = await browser.newContext({baseURL: origin, locale: 'pt-BR', viewport: {width: 390, height: 850}, extraHTTPHeaders: {'X-Forwarded-For': '203.0.113.31'}});
+  t.after(() => context.close());
+  context.setDefaultTimeout(8000);
+  const page = await context.newPage();
+  const email = randomUUID() + '@example.test';
+  assert.equal((await page.request.post('/api/account/register', {data: {email, password: randomUUID()}})).status(), 200);
+  assert.equal((await page.request.put('/api/account/profile', {data: {firstName: 'Rita', lastName: 'Abas'}})).status(), 200);
+  let deliver;
+  const held = new Promise(resolve => { deliver = resolve; });
+  let answered;
+  const delivered = new Promise(resolve => { answered = resolve; });
+  await page.route('**/api/account/profile', async route => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({response});
+    answered();
+  }, {times: 1});
+  await page.goto('/?view=account');
+  await page.getByRole('button', {name: 'Editar perfil'}).click();
+  await page.getByLabel('Telefone (opcional)').fill('+55 83 96666-0000');
+  await page.getByRole('button', {name: 'Salvar perfil'}).click();
+  const other = await context.newPage();
+  await other.goto('/?view=account');
+  await other.getByRole('button', {name: 'Sair da conta'}).click();
+  await other.getByRole('button', {name: 'Entrar'}).first().waitFor();
+  await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.getByRole('button', {name: 'Entrar'}).first().waitFor();
+  deliver();
+  await delivered;
+  await page.waitForTimeout(300);
+  assert.equal(await page.getByText(email).count(), 0);
+  assert.equal(await page.getByRole('button', {name: 'Sair da conta'}).count(), 0);
+  assert.equal(await page.getByText('Perfil salvo.').count(), 0);
+  const {user} = await (await page.request.get('/api/account/session')).json();
+  assert.equal(user, null);
+});

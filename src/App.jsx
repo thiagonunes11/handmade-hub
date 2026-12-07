@@ -57,6 +57,7 @@ export default function App() {
   const accountRevision = useRef(0);
   // Changes when someone signs in or out, so answers meant for the previous session are dropped.
   const sessionRevision = useRef(0);
+  const signedInUser = useRef(null);
   const catalogRequest = useRef(null);
   const studioHeading = useRef(null);
   const pendingStudioFocus = useRef(false);
@@ -78,6 +79,8 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const locale = demo.language ?? deviceLanguage;
   const text = message => translate(locale, message);
+
+  useEffect(() => { signedInUser.current = account.user?.id ?? null; }, [account.user]);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -124,7 +127,11 @@ export default function App() {
       refreshStock();
       try {
         const session = await requestApi('/account/session', undefined, controller.signal);
-        if (!controller.signal.aborted && revision === accountRevision.current) setAccount(session);
+        if (!controller.signal.aborted && revision === accountRevision.current) {
+          // Another tab signed out or switched accounts: drop answers meant for the previous session.
+          if ((session.user?.id ?? null) !== signedInUser.current) sessionRevision.current += 1;
+          setAccount(session);
+        }
       } catch {
         // Keep the current session if the server cannot refresh it.
       } finally {
