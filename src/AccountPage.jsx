@@ -67,7 +67,7 @@ export default function AccountPage({account, ready, editing, text, onAuthentica
               <span>{text(account.seller ? 'Gerencie seus anúncios e vendas.' : 'Cadastre seu ateliê e publique suas peças.')}</span>
             </button>
           </div>}
-          <button type="button" className="plain" onClick={onSignOut}>{text('Sair da conta')}</button>
+          {!editing && <button type="button" className="plain" onClick={onSignOut}>{text('Sair da conta')}</button>}
         </>
       ) : (
         <AccountLogin page text={text} intent="account-page" onAuthenticate={onAuthenticate} onGoogle={onGoogle} />
