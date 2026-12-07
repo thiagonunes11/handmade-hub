@@ -7,6 +7,7 @@ import test from 'node:test';
 import express from 'express';
 import { mountAccounts } from '../server/accounts.js';
 import { openDatabase } from '../server/database.js';
+import { mountReviews } from '../server/reviews.js';
 
 const image = 'data:image/png;base64,iVBORw0KGgo=';
 
@@ -42,6 +43,7 @@ async function start(t, failWrites) {
   }};
   const app = express().use(express.json());
   mountAccounts(app, failing, {}, async () => ({shop: null, items: [], orders: []}), photos, studios);
+  mountReviews(app, failing, {list: async () => [{country: 'BR', maker: 'Trama'}]}, async () => null, photos, studios);
   app.use((error, request, response, next) => response.status(500).json({error: error.message}));
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -122,4 +124,20 @@ test('trocas simultâneas da foto do ateliê não deixam arquivos órfãos', asy
   assert.equal((await first).status, 200);
   const {photo} = await db.one('SELECT photo FROM handmade.studio_profiles');
   assert.deepEqual([...photos.removed].sort(), photos.written.filter(key => key !== photo).sort());
+});
+
+test('uma avaliação enviada durante a troca de nome do perfil é gravada com o nome novo', async t => {
+  const failWrites = {on: false};
+  const {send, db} = await start(t, failWrites);
+  assert.equal((await send('PUT', '/account/profile', {firstName: 'Ana', lastName: 'Antiga'})).status, 200);
+  const held = holdNextTransaction(failWrites);
+  const review = send('PUT', '/studios/' + encodeURIComponent('maker-BR-Trama') + '/reviews', {stars: 5, comment: 'Lindo.', expected: null});
+  try {
+    await held.reached;
+    assert.equal((await send('PUT', '/account/profile', {firstName: 'Ana', lastName: 'Nova'})).status, 200);
+  } finally {
+    held.release();
+  }
+  assert.equal((await review).status, 200);
+  assert.equal((await db.one('SELECT author FROM handmade.studio_reviews')).author, 'Ana Nova');
 });

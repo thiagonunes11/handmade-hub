@@ -72,13 +72,14 @@ export function mountReviews(app, db, demoCatalog, shopFor, photos, studios) {
         (expected !== undefined && expected !== null && !Number.isSafeInteger(expected))) {
       return response.status(400).json({error: 'invalid_review'});
     }
-    const details = await db.one('SELECT first_name, last_name FROM handmade.account_details WHERE account_id = $1', [request.account.id]);
-    if (!details) return response.status(403).json({error: 'profile_required'});
-    // Demo profiles made from an older one-word review name have no last name.
-    const author = [details.first_name, details.last_name].filter(Boolean).join(' ');
     // `expected` is the version the buyer edited; null means they saw no review of theirs.
     const saved = await db.transaction(async tx => {
-      await tx.lock(['review:' + request.studio + ':' + request.account.id]);
+      // The name is read under the profile's lock, so a rename saved meanwhile is not overwritten with the old name.
+      await tx.lock(['account:details:' + request.account.id, 'review:' + request.studio + ':' + request.account.id]);
+      const details = await tx.one('SELECT first_name, last_name FROM handmade.account_details WHERE account_id = $1', [request.account.id]);
+      if (!details) return 'profile_required';
+      // Demo profiles made from an older one-word review name have no last name.
+      const author = [details.first_name, details.last_name].filter(Boolean).join(' ');
       const current = await tx.one('SELECT updated FROM handmade.studio_reviews WHERE studio = $1 AND account_id = $2',
         [request.studio, request.account.id]);
       const version = current ? Number(current.updated) : null;
@@ -90,6 +91,7 @@ export function mountReviews(app, db, demoCatalog, shopFor, photos, studios) {
           Math.max(Date.now(), (version ?? 0) + 1)]);
       return true;
     });
+    if (saved === 'profile_required') return response.status(403).json({error: 'profile_required'});
     if (!saved) return response.status(409).json({error: 'review_conflict', ...await listReviews(request)});
     next();
   }, reviews);
