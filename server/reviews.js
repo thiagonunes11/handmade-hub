@@ -43,7 +43,7 @@ export function mountReviews(app, db, demoCatalog, shopFor, photos, studios) {
     // `author` is the name the review was published with. Profile renames carry over to reviews published under the
     // profile name, and the profile photo only shows next to that name, so an older public nickname stays as chosen.
     const rows = await db.all('SELECT r.id, r.author, r.comment, r.half_stars, r.account_id, r.updated, ' +
-      'CASE WHEN r.author = d.first_name || \' \' || d.last_name THEN d.photo END AS photo FROM handmade.studio_reviews AS r ' +
+      'CASE WHEN r.author = TRIM(d.first_name || \' \' || d.last_name) THEN d.photo END AS photo FROM handmade.studio_reviews AS r ' +
       'LEFT JOIN handmade.account_details AS d ON d.account_id = r.account_id ' +
       'WHERE r.studio = $1 ORDER BY r.updated DESC, r.id', [request.studio]);
     return {
@@ -74,7 +74,8 @@ export function mountReviews(app, db, demoCatalog, shopFor, photos, studios) {
     }
     const details = await db.one('SELECT first_name, last_name FROM handmade.account_details WHERE account_id = $1', [request.account.id]);
     if (!details) return response.status(403).json({error: 'profile_required'});
-    const author = details.first_name + ' ' + details.last_name;
+    // Demo profiles made from an older one-word review name have no last name.
+    const author = [details.first_name, details.last_name].filter(Boolean).join(' ');
     // `expected` is the version the buyer edited; null means they saw no review of theirs.
     const saved = await db.transaction(async tx => {
       await tx.lock(['review:' + request.studio + ':' + request.account.id]);

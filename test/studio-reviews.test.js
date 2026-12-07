@@ -181,31 +181,39 @@ async function register(base, email) {
   return {cookie: account.headers.getSetCookie()[0].split(';')[0], user: (await account.json()).user};
 }
 
-test('a avaliação publicada antes do perfil mantém o nome público escolhido', async t => {
+test('contas com avaliação anterior ao perfil ganham um perfil de demonstração com o nome informado', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'studio-reviews-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
   const file = join(dir, 'reviews.sqlite');
-  const {base} = await startApi(t, file);
-  const route = base + '/studios/' + encodeURIComponent('maker-BR-Trama Carioca') + '/reviews';
-  const {cookie, user} = await register(base, 'apelido@example.test');
+  const first = await startApi(t, file);
+  const accounts = [await register(first.base, 'ju@example.test'), await register(first.base, 'marta@example.test')];
+  await first.stop();
   const db = new DatabaseSync(file);
   t.after(() => db.close());
-  // A review saved before profiles existed, under the public name the buyer typed.
-  db.prepare('INSERT INTO studio_reviews (studio, account_id, id, half_stars, author, comment, updated) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run('maker-BR-Trama Carioca', user.id, 'antiga', 8, 'Ju', 'Antiga', 1);
-  const photo = 'data:image/png;base64,iVBORw0KGgo=';
-  assert.equal((await saveProfile(base, cookie, {firstName: 'Juliana', lastName: 'Sobrenome', photo})).status, 200);
-  const [old] = (await (await fetch(route)).json()).reviews;
-  assert.equal(old.author, 'Ju');
-  assert.equal(old.photo, null);
+  // Reviews saved before profiles existed, under the public name each buyer typed.
+  const insert = db.prepare('INSERT INTO studio_reviews (studio, account_id, id, half_stars, author, comment, updated) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  insert.run('maker-BR-Trama Carioca', accounts[0].user.id, 'ju-velha', 6, 'Ju Antiga', 'Mais antiga', 1);
+  insert.run('maker-BR-Barro de Sol', accounts[0].user.id, 'ju', 8, 'Ju', 'Antiga', 2);
+  insert.run('maker-BR-Trama Carioca', accounts[1].user.id, 'marta', 10, 'Marta Souza Lima', 'Ótima', 3);
 
-  const edited = await fetch(route, {
-    method: 'PUT', headers: {'Content-Type': 'application/json', cookie}, body: JSON.stringify({stars: 5, comment: 'Editada'}),
+  const {base} = await startApi(t, file);
+  const session = async ({cookie}) => (await (await fetch(base + '/account/session', {headers: {cookie}})).json()).user.profile;
+  assert.deepEqual(await session(accounts[0]), {firstName: 'Ju', lastName: '', phone: '', address: '', photo: null});
+  assert.deepEqual(await session(accounts[1]), {firstName: 'Marta', lastName: 'Souza Lima', phone: '', address: '', photo: null});
+  const route = studio => base + '/studios/' + encodeURIComponent(studio) + '/reviews';
+  assert.equal((await (await fetch(route('maker-BR-Barro de Sol'))).json()).reviews[0].author, 'Ju');
+
+  const photo = 'data:image/png;base64,iVBORw0KGgo=';
+  const edited = await fetch(route('maker-BR-Barro de Sol'), {
+    method: 'PUT', headers: {'Content-Type': 'application/json', cookie: accounts[0].cookie}, body: JSON.stringify({stars: 5, comment: 'Editada'}),
   });
   assert.equal(edited.status, 200);
-  assert.deepEqual((await (await fetch(route)).json()).reviews.map(review => [review.author, review.photo]), [['Juliana Sobrenome', photo]]);
-  assert.equal((await saveProfile(base, cookie, {firstName: 'Juliana', lastName: 'Renomeada'})).status, 200);
-  assert.equal((await (await fetch(route)).json()).reviews[0].author, 'Juliana Renomeada');
+  assert.equal((await edited.json()).reviews[0].author, 'Ju');
+  assert.equal((await saveProfile(base, accounts[0].cookie, {firstName: 'Juliana', lastName: 'Lima', photo})).status, 200);
+  assert.deepEqual((await (await fetch(route('maker-BR-Barro de Sol'))).json()).reviews.map(review => [review.author, review.photo]),
+    [['Juliana Lima', photo]]);
+  const trama = (await (await fetch(route('maker-BR-Trama Carioca'))).json()).reviews;
+  assert.deepEqual(trama.map(review => review.author).sort(), ['Ju Antiga', 'Marta Souza Lima']);
 });
 
 test('vendedores sem identificador público recebem um ao iniciar, e ele se mantém', async t => {

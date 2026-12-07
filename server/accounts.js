@@ -218,7 +218,7 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
         [id, firstName, lastName, phone, address, photo]);
       // Reviews published under the profile name follow a rename; ones published under another name keep it.
       if (saved) await tx.run('UPDATE handmade.studio_reviews SET author = $1 WHERE account_id = $2 AND author = $3',
-        [firstName + ' ' + lastName, id, saved.first_name + ' ' + saved.last_name]);
+        [firstName + ' ' + lastName, id, [saved.first_name, saved.last_name].filter(Boolean).join(' ')]);
     }).catch(discard);
     if (photo !== previous) await photos.remove(previous);
     response.json(await session(request.account));

@@ -136,6 +136,18 @@ export async function createApi(env = process.env) {
   const unhandled = await db.all('SELECT id FROM (SELECT seller_id AS id FROM handmade.listings UNION SELECT account_id FROM handmade.shops) AS sellers ' +
     'WHERE NOT EXISTS (SELECT 1 FROM handmade.studio_profiles AS p WHERE p.account_id = sellers.id)');
   for (const {id} of unhandled) await studios.ensure(id);
+  // Demo data: accounts whose reviews predate profiles get a profile named as their latest review was signed,
+  // so those reviews work like new ones. A single word becomes the first name and the last name stays empty.
+  const unnamed = await db.all('SELECT r.account_id, r.author FROM handmade.studio_reviews AS r WHERE NOT EXISTS ' +
+    '(SELECT 1 FROM handmade.account_details AS d WHERE d.account_id = r.account_id) ORDER BY r.updated DESC');
+  const named = new Set();
+  for (const {account_id: accountId, author} of unnamed) {
+    if (named.has(accountId)) continue;
+    named.add(accountId);
+    const [firstName, ...rest] = author.trim().split(/\s+/);
+    await db.run('INSERT INTO handmade.account_details (account_id, first_name, last_name) VALUES ($1, $2, $3) ON CONFLICT (account_id) DO NOTHING',
+      [accountId, firstName, rest.join(' ')]);
+  }
   const listing = row => {
     const item = {...JSON.parse(row.payload), id: row.id, shopId: row.handle};
     if (row.shop_id) {
