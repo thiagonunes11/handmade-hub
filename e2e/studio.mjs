@@ -608,3 +608,33 @@ test('envio concluído com o formulário fechado reabre com a avaliação salva 
   assert.equal(reviews[0].stars, 5);
   assert.equal(average, 5);
 });
+
+test('fechar depois de uma falha já exibida conserva o rascunho para reenviar', async t => {
+  const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.8'});
+  const shop = await createStudio(page.request, 'Ateliê da falha exibida');
+  const path = shop.path + '/reviews';
+  let writes = 0;
+  await page.route('**' + path, route => route.request().method() === 'PUT' && ++writes === 1
+    ? route.fulfill({status: 503, body: ''}) : route.continue());
+  await page.goto(shop.url);
+  const badge = page.locator('.studio-rating');
+  await badge.click();
+  const comment = page.getByLabel('Comentário (opcional)');
+  const stars = page.getByRole('radio', {name: '3,5 / 5', exact: true});
+  await page.getByLabel('Nome público').fill('Pessoa de teste');
+  await comment.fill('Rascunho depois da falha');
+  await stars.check();
+  await page.getByRole('button', {name: 'Salvar avaliação'}).click();
+  await page.getByRole('status').getByText('Não foi possível conectar ao servidor. Tente novamente.').waitFor();
+  await page.keyboard.press('Escape');
+  await badge.click();
+  await page.getByRole('status').getByText('Não foi possível conectar ao servidor. Tente novamente.').waitFor();
+  assert.equal(await comment.inputValue(), 'Rascunho depois da falha');
+  assert(await stars.isChecked());
+  await page.getByRole('button', {name: 'Salvar avaliação'}).click();
+  await page.getByRole('listitem').getByText('Rascunho depois da falha').waitFor();
+  assert.equal(writes, 2);
+  const {reviews, average} = await (await page.request.get(path)).json();
+  assert.equal(reviews.length, 1);
+  assert.equal(average, 3.5);
+});

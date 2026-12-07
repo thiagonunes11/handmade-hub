@@ -114,7 +114,6 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
     <dialog ref={dialog} aria-labelledby="reviews-title" onClose={() => {
       setOpen(false);
       setLogin(false);
-      if (!activeSave.current) setSubmission(null);
     }}>
       <button className="close" type="button" aria-label={text('Fechar')} onClick={() => dialog.current.close()}>×</button>
       {open && <>
