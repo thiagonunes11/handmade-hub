@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import AccountLogin from './AccountLogin.jsx';
 import Avatar from './Avatar.jsx';
 import { requestApi, serverMessage } from './api.js';
+import { closeOnBackdropClick } from './backdrop.js';
 
 function ReviewForm({mine, busy, message, locale, text, onSave, onCancel, onInput}) {
   const [stars, setStars] = useState(mine?.stars ?? 0);
@@ -139,7 +140,7 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
     <dialog ref={dialog} aria-labelledby={signingIn ? 'panel-title' : 'reviews-title'} onClose={() => {
       setOpen(false);
       setLogin(false);
-    }}>
+    }} onClick={event => closeOnBackdropClick(event, () => dialog.current.close())}>
       <button className="close" type="button" aria-label={text('Fechar')} onClick={() => dialog.current.close()}>×</button>
       {open && signingIn && <AccountLogin intent="review" text={text} onAuthenticate={onAuthenticate} onGoogle={onGoogle} />}
       {open && !signingIn && <>

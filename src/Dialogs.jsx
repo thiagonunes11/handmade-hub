@@ -5,6 +5,7 @@ import { preparePhoto } from './storage.js';
 import AccountLogin from './AccountLogin.jsx';
 import Avatar, { PhotoPicker } from './Avatar.jsx';
 import { serverMessage } from './api.js';
+import { closeOnBackdropClick } from './backdrop.js';
 import { Checkout, FulfillmentFields, ProductPurchase, ProductionTime } from './Commerce.jsx';
 import { amountInCents, fulfillmentFor, fulfillmentLabel, isPickupLocation, remainingStock } from './commerce.js';
 
@@ -418,12 +419,7 @@ export default function Dialogs({ showStudioLink, onStudio, view, location, item
   }
 
   return (
-    <dialog ref={dialogRef} aria-labelledby="panel-title" onClose={() => onView(null)} onClick={event => {
-      // A click on the backdrop (outside the panel) only closes the dialog, even over the logo.
-      if (event.target !== event.currentTarget) return;
-      const {left, right, top, bottom} = event.currentTarget.getBoundingClientRect();
-      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) close();
-    }}>
+    <dialog ref={dialogRef} aria-labelledby="panel-title" onClose={() => onView(null)} onClick={event => closeOnBackdropClick(event, close)}>
       <button className="close" type="button" aria-label={text('Fechar')} onClick={close}>×</button>
       {content}
     </dialog>

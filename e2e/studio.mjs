@@ -744,6 +744,26 @@ for (const [width, ip] of [[390, '203.0.113.21'], [1440, '203.0.113.22']]) {
   });
 }
 
+test('clicar fora do diálogo de avaliações e do login nele fecha o diálogo', async t => {
+  const page = await openPage(t, 'pt-BR', 1440, {'X-Forwarded-For': '203.0.113.30'});
+  const studio = await createStudio(page.request, 'Ateliê clique fora avaliações');
+  await page.context().clearCookies();
+  await page.goto(studio.url);
+  const dialog = page.locator('dialog[open]');
+  const outside = async () => {
+    // Clique real do mouse no canto da janela, fora do painel modal.
+    await page.mouse.click(page.viewportSize().width - 3, 3);
+    await dialog.waitFor({state: 'detached'});
+  };
+  await page.locator('.studio-rating').click();
+  await page.getByRole('heading', {name: 'Avaliações do ateliê'}).waitFor();
+  await outside();
+  await page.locator('.studio-rating').click();
+  await page.getByRole('button', {name: 'Entrar para avaliar'}).click();
+  await page.getByRole('button', {name: 'Criar conta'}).waitFor();
+  await outside();
+});
+
 test('editar o perfil mostra só o formulário', async t => {
   const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.24'});
   const signup = await page.request.post('/api/account/register', {data: {email: 'perfil@example.test', password: randomUUID()}});
