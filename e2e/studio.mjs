@@ -638,3 +638,48 @@ test('fechar depois de uma falha já exibida conserva o rascunho para reenviar',
   assert.equal(reviews.length, 1);
   assert.equal(average, 3.5);
 });
+
+test('rascunho após falha não sobrescreve sem aviso a avaliação salva em outra sessão', async t => {
+  const network = {'X-Forwarded-For': '203.0.113.9'};
+  const page = await openPage(t, 'pt-BR', 1440, network);
+  const shop = await createStudio(page.request, 'Ateliê do conflito');
+  const path = shop.path + '/reviews';
+  const credentials = {email: randomUUID() + '@example.test', password: randomUUID()};
+  assert.equal((await page.request.post('/api/account/register', {data: credentials})).status(), 200);
+  const other = await openPage(t, 'pt-BR', 390, network);
+  assert.equal((await other.request.post('/api/account/login', {data: credentials})).status(), 200);
+  let writes = 0;
+  await page.route('**' + path, route => route.request().method() === 'PUT' && ++writes === 1
+    ? route.fulfill({status: 503, body: ''}) : route.continue());
+  await page.goto(shop.url);
+  const badge = page.locator('.studio-rating');
+  await badge.click();
+  const comment = page.getByLabel('Comentário (opcional)');
+  const stars = page.getByRole('radio', {name: '2 / 5', exact: true});
+  const save = page.getByRole('button', {name: 'Salvar avaliação'});
+  await page.getByLabel('Nome público').fill('Compradora');
+  await comment.fill('Rascunho antigo');
+  await stars.check();
+  await save.click();
+  await page.getByRole('status').getByText('Não foi possível conectar ao servidor. Tente novamente.').waitFor();
+  await page.keyboard.press('Escape');
+  const update = await other.request.put(path, {data: {stars: 5, author: 'Compradora', comment: 'Novo da sessão B'}});
+  assert.equal(update.status(), 200);
+  await badge.click();
+  await page.getByRole('listitem').getByText('Novo da sessão B').waitFor();
+  assert.equal(await comment.inputValue(), 'Rascunho antigo');
+  await save.click();
+  await page.getByRole('status').getByText('Sua avaliação foi alterada em outra sessão.', {exact: false}).waitFor();
+  assert.equal(writes, 2);
+  let current = await (await page.request.get(path)).json();
+  assert.equal(current.reviews[0].stars, 5);
+  assert.equal(current.reviews[0].comment, 'Novo da sessão B');
+  assert.equal(await comment.inputValue(), 'Rascunho antigo');
+  assert(await stars.isChecked());
+  await save.click();
+  await page.getByRole('status').getByText('Avaliação salva.').waitFor();
+  current = await (await page.request.get(path)).json();
+  assert.equal(current.reviews.length, 1);
+  assert.equal(current.reviews[0].stars, 2);
+  assert.equal(current.reviews[0].comment, 'Rascunho antigo');
+});

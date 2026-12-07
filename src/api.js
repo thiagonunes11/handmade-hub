@@ -7,7 +7,7 @@ export async function requestApi(path, body, signal, method = 'POST') {
   });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
-    throw Object.assign(new Error(data?.error || response.statusText), {status: response.status});
+    throw Object.assign(new Error(data?.error || response.statusText), {status: response.status, data});
   }
   return response.json();
 }
@@ -54,6 +54,7 @@ export function serverMessage(error) {
     email_exists: 'Já existe uma conta para esse e-mail.',
     account_login_required: 'Entre na sua conta para continuar.',
     invalid_review: 'Confira a nota, o nome e o comentário.',
+    review_conflict: 'Sua avaliação foi alterada em outra sessão. Confira a versão atual na lista e salve de novo para substituí-la.',
     invalid_shop: 'Confira o nome e a localização da loja.',
     shop_name_taken: 'Esse nome de loja já está em uso. Escolha outro.',
     seller_terms_required: 'Confirme que você vende peças feitas por você.',

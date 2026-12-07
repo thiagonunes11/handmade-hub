@@ -5,6 +5,7 @@ const translations = {
   "Comentário (opcional)": ["Comment (optional)", "Comentario (opcional)"],
   "Salvar avaliação": ["Save review", "Guardar reseña"],
   "Avaliação salva.": ["Review saved.", "Reseña guardada."],
+  "Sua avaliação foi alterada em outra sessão. Confira a versão atual na lista e salve de novo para substituí-la.": ["Your review was changed in another session. Check the current version in the list and save again to replace it.", "Tu reseña se modificó en otra sesión. Revisa la versión actual en la lista y guarda de nuevo para reemplazarla."],
   "Carregando avaliações…": ["Loading reviews…", "Cargando reseñas…"],
   "Entrar para avaliar": ["Sign in to review", "Iniciar sesión para valorar"],
   "Este ateliê ainda não recebeu avaliações.": ["This studio has no reviews yet.", "Este taller aún no tiene reseñas."],

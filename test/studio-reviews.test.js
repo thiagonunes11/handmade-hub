@@ -43,3 +43,45 @@ test('a avaliação do ateliê é única por conta e a média é pública', asyn
   assert(result.reviews.every(review => !review.mine && !('account_id' in review) && !('email' in review)));
   assert.deepEqual(await (await fetch(route('maker-BR-Barro de Sol'))).json(), {average: null, reviews: []});
 });
+
+test('a gravação com versão esperada recusa uma avaliação alterada em outra sessão', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'studio-reviews-'));
+  const api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: join(dir, 'reviews.sqlite')});
+  const server = api.app.listen(0, '127.0.0.1');
+  t.after(async () => {
+    await server[Symbol.asyncDispose]();
+    await api.close();
+    await rm(dir, {recursive: true, force: true});
+  });
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const route = base + '/studios/' + encodeURIComponent('maker-BR-Trama Carioca') + '/reviews';
+  const account = await fetch(base + '/account/register', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({email: 'conflito@example.test', password: 'local-test-only'}),
+  });
+  const cookie = account.headers.getSetCookie()[0].split(';')[0];
+  const write = (stars, expected) => fetch(route, {
+    method: 'PUT', headers: {'Content-Type': 'application/json', cookie},
+    body: JSON.stringify({stars, author: 'Pessoa de teste', comment: 'Nota ' + stars, expected}),
+  });
+  assert.equal((await write(4, 'velha')).status, 400);
+  assert.equal((await write(4, 123)).status, 409);
+  const first = await write(4, null);
+  assert.equal(first.status, 200);
+  const version = (await first.json()).reviews[0].version;
+  assert(Number.isSafeInteger(version));
+  assert.equal((await write(3, null)).status, 409);
+  const second = await write(5, version);
+  assert.equal(second.status, 200);
+  const latest = (await second.json()).reviews[0].version;
+  assert(latest > version);
+  const stale = await write(2, version);
+  assert.equal(stale.status, 409);
+  const conflict = await stale.json();
+  assert.equal(conflict.error, 'review_conflict');
+  assert.equal(conflict.reviews[0].stars, 5);
+  assert.equal(conflict.reviews[0].version, latest);
+  const publicView = await (await fetch(route)).json();
+  assert(!('version' in publicView.reviews[0]));
+});

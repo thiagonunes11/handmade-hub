@@ -30,6 +30,8 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
   const dialog = useRef(null);
   const reviewRevision = useRef(0);
   const activeSave = useRef(null);
+  // Version of this account's review that the open form started from; undefined until the form loads.
+  const baseVersion = useRef();
   const [submission, setSubmission] = useState(null);
   const [open, setOpen] = useState(false);
   const [login, setLogin] = useState(false);
@@ -39,6 +41,7 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
   const userId = user?.id;
   useEffect(() => {
     setSubmission(null);
+    baseVersion.current = undefined;
     return () => { activeSave.current = null; };
   }, [userId]);
   useEffect(() => {
@@ -75,6 +78,9 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
   const rating = (score ?? '—') + (data ? ' (' + data.reviews.length.toLocaleString(locale) + ')' : '');
   const mine = data?.reviews.find(review => review.mine);
   const currentSubmission = submission?.userId === userId ? submission : null;
+  useEffect(() => {
+    if (open && data && baseVersion.current === undefined) baseVersion.current = mine?.version ?? null;
+  }, [open, data, mine]);
 
   async function save(draft) {
     if (activeSave.current) return;
@@ -83,13 +89,22 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
     setSubmission(pending);
     reviewRevision.current += 1;
     try {
-      const updated = await requestApi(path, draft, undefined, 'PUT');
+      const updated = await requestApi(path, {...draft, expected: baseVersion.current}, undefined, 'PUT');
       if (activeSave.current !== pending) return;
+      baseVersion.current = updated.reviews.find(review => review.mine)?.version ?? null;
       setResult({data: updated, userId});
       setError('');
       setSubmission({userId, message: 'Avaliação salva.'});
     } catch (failure) {
-      if (activeSave.current === pending) setSubmission({userId, draft, message: serverMessage(failure)});
+      if (activeSave.current !== pending) return;
+      if (failure.status === 409 && failure.data?.reviews) {
+        // Show the current review and keep the draft; saving again replaces that version on purpose.
+        const {error: code, ...current} = failure.data;
+        baseVersion.current = current.reviews.find(review => review.mine)?.version ?? null;
+        setResult({data: current, userId});
+        setError('');
+      }
+      setSubmission({userId, draft, message: serverMessage(failure)});
     } finally {
       if (activeSave.current === pending) {
         activeSave.current = null;
@@ -105,6 +120,7 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
         if (!currentSubmission?.draft) {
           setResult(null);
           setSubmission(null);
+          baseVersion.current = undefined;
         }
         setOpen(true);
         dialog.current.showModal();
