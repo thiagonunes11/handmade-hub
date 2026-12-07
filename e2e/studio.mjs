@@ -753,12 +753,16 @@ test('editar o perfil mostra só o formulário', async t => {
   const title = page.getByRole('heading', {name: 'Minha conta'});
   await title.waitFor();
   await page.getByRole('button', {name: 'Editar perfil'}).click();
-  await page.getByRole('heading', {name: 'Editar perfil'}).waitFor();
+  const editTitle = page.getByRole('heading', {name: 'Editar perfil', level: 1});
+  await editTitle.waitFor();
+  // O título da edição é o h1 da página e recebe o foco, que volta para Minha conta ao cancelar.
+  await page.waitForFunction(() => document.activeElement?.matches('h1#profile-title'));
   assert.equal(await title.count(), 0);
   assert.equal(await page.getByText('perfil@example.test').count(), 0);
   assert.equal(await page.locator('.account-name').count(), 0);
   await page.getByRole('button', {name: 'Cancelar'}).click();
   await title.waitFor();
+  await page.waitForFunction(() => document.activeElement?.matches('h1#account-title'));
   await page.getByText('perfil@example.test').waitFor();
 });
 

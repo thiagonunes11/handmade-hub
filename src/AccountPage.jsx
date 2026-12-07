@@ -23,8 +23,9 @@ function ProfileForm({profile, text, onSave, onCancel}) {
     }
   }
   return (
-    <form className="form" onSubmit={submit} aria-labelledby="profile-title">
-      <h2 id="profile-title">{text('Editar perfil')}</h2>
+    <form className="form" onSubmit={submit}>
+      {/* While editing, this is the page title (the section is labelled by it). */}
+      <h1 id="profile-title" className="profile-title" tabIndex={-1}>{text('Editar perfil')}</h1>
       <p className="meta">{text('Seu nome aparece nas avaliações que você publicar.')}</p>
       <PhotoPicker photo={shown} name={profile ? profile.firstName + ' ' + profile.lastName : ''} disabled={busy} text={text}
         onChange={value => { setPhoto(value); setError(''); }} onError={setError} />
@@ -45,8 +46,9 @@ export default function AccountPage({account, ready, editing, text, onAuthentica
   const section = useRef(null);
 
   useEffect(() => {
+    // Focus the page title on load and whenever the profile form opens or closes.
     if (ready) section.current?.querySelector('h1')?.focus({preventScroll: true});
-  }, [ready, account.user?.id]);
+  }, [ready, account.user?.id, editing]);
 
   return (
     <section ref={section} className="account-page" aria-labelledby={editing && account.user ? 'profile-title' : 'account-title'} aria-busy={!ready}>
