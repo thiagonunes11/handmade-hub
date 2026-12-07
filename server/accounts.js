@@ -206,6 +206,11 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
       if (!error.status) throw error;
       return response.status(error.status).json({error: error.message === 'invalid_photo' ? 'invalid_profile' : error.message});
     }
+    // A photo uploaded for a save that fails is removed again, so Storage keeps no orphan.
+    const discard = async error => {
+      if (photo !== previous) await photos.remove(photo);
+      throw error;
+    };
     await db.transaction(async tx => {
       await tx.run('INSERT INTO handmade.account_details (account_id, first_name, last_name, phone, address, photo) VALUES ($1, $2, $3, $4, $5, $6) ' +
         'ON CONFLICT (account_id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, ' +
@@ -214,7 +219,7 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
       // Reviews published under the profile name follow a rename; ones published under another name keep it.
       if (saved) await tx.run('UPDATE handmade.studio_reviews SET author = $1 WHERE account_id = $2 AND author = $3',
         [firstName + ' ' + lastName, id, saved.first_name + ' ' + saved.last_name]);
-    });
+    }).catch(discard);
     if (photo !== previous) await photos.remove(previous);
     response.json(await session(request.account));
   });
@@ -253,16 +258,17 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
         [id, nameKey, name, country, city, story, existing?.accepted ?? Date.now()],
       );
       await tx.run('UPDATE handmade.account_profiles SET can_sell = 1 WHERE account_id = $1', [id]);
+      if (photo !== previous) await tx.run('UPDATE handmade.studio_profiles SET photo = $1 WHERE account_id = $2', [photo, id]);
       return null;
+    }).catch(async failure => {
+      if (photo !== previous) await photos.remove(photo);
+      throw failure;
     });
     if (error) {
       if (photo !== previous) await photos.remove(photo);
       return response.status(error === 'shop_name_taken' ? 409 : 400).json({error});
     }
-    if (photo !== previous) {
-      await db.run('UPDATE handmade.studio_profiles SET photo = $1 WHERE account_id = $2', [photo, request.account.id]);
-      await photos.remove(previous);
-    }
+    if (photo !== previous) await photos.remove(previous);
     response.json(await session({...request.account, can_sell: 1}));
   });
 }

@@ -182,7 +182,9 @@ export async function createApi(env = process.env) {
       return photo.imageKey ?? photo.image;
     },
     remove: async stored => {
-      if (stored && !stored.startsWith('data:') && avatars.remove) await avatars.remove(stored).catch(() => {});
+      // A failed removal leaves the old file in the bucket; log its random key so it can be cleaned up.
+      if (stored && !stored.startsWith('data:') && avatars.remove) await avatars.remove(stored)
+        .catch(error => console.error('Handmade Hub: falha ao apagar a foto ' + stored + '.', error.message));
     },
   };
   mountAccounts(app, db, env, sellerDetails, photos, studios);

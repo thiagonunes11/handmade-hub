@@ -51,7 +51,10 @@ export async function openImageStorage(mode, env, {bucket: bucketName, maxBytes 
       return {imageKey: path};
     },
     async remove(imageKey) {
-      if (imageKey) await files.remove([imageKey]);
+      if (!imageKey) return;
+      // Storage reports failures in `error` instead of throwing.
+      const {error} = await files.remove([imageKey]);
+      if (error) throw new Error(error.message || 'photo_remove_failed');
     },
     resolve(item) {
       const {imageKey, ...listing} = item;
