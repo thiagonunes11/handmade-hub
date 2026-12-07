@@ -246,10 +246,18 @@ dialog p { line-height: 1.45; overflow-wrap: anywhere; }
 .studio-heading { display: flex; align-items: center; gap: .75rem; }
 .studio-heading h1 { min-width: 0; }
 .studio-rating { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.studio-rating span, .studio-reviews li > span { color: #82520c; }
+.studio-rating span, .studio-reviews li div > span { color: #82520c; }
 .studio-reviews { list-style: none; padding: 0; }
-.studio-reviews li { padding: .75rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-.studio-reviews li > span { white-space: nowrap; }
+.studio-reviews li { display: flex; gap: 10px; align-items: flex-start; padding: .75rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.studio-reviews li > div { flex: 1; min-width: 0; }
+.studio-reviews li div > span { white-space: nowrap; }
+.avatar { flex: 0 0 auto; display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; overflow: hidden; background: var(--paper); border: 1px solid var(--line); color: var(--muted); font-size: .8rem; font-weight: 700; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.avatar--large { width: 72px; height: 72px; font-size: 1.3rem; }
+.account-name { display: flex; align-items: center; gap: 10px; }
+.profile-photo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.form .profile-photo label { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.form .profile-photo input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .studio-reviews p { margin: .25rem 0 0; white-space: pre-line; }
 .review-form fieldset { margin: 0; min-width: 0; border: 0; padding: 0; }
 .review-form output { display: block; }

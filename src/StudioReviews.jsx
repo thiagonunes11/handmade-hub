@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import AccountLogin from './AccountLogin.jsx';
+import Avatar from './Avatar.jsx';
 import { requestApi, serverMessage } from './api.js';
 
 function ReviewForm({mine, busy, message, locale, text, onSave}) {
@@ -142,8 +143,11 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
         {data && <>
           {!data.reviews.length && <p>{text('Este ateliê ainda não recebeu avaliações.')}</p>}
           <ul className="studio-reviews">{data.reviews.map(review => <li key={review.id}>
-            <strong>{review.author}</strong> <span>★ {review.stars.toLocaleString(locale)} / 5</span>
-            {review.comment && <p>{review.comment}</p>}
+            <Avatar photo={review.photo} name={review.author} />
+            <div>
+              <strong>{review.author}</strong> <span>★ {review.stars.toLocaleString(locale)} / 5</span>
+              {review.comment && <p>{review.comment}</p>}
+            </div>
           </li>)}</ul>
           {user && !user.profile ? <>
               <p>{text('Adicione seu nome e sobrenome no perfil para avaliar.')}</p>

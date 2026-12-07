@@ -42,14 +42,19 @@ test('a avaliação do ateliê é única por conta e a média é pública', asyn
     const saved = await (await saveProfile(base, cookie, {
       firstName: ' Ana ', lastName: 'Nota ' + stars, phone: '+55 21 99999-0000', address: 'Rua Exemplo, 10',
     })).json();
-    assert.deepEqual(saved.user.profile, {firstName: 'Ana', lastName: 'Nota ' + stars, phone: '+55 21 99999-0000', address: 'Rua Exemplo, 10'});
+    assert.deepEqual(saved.user.profile, {firstName: 'Ana', lastName: 'Nota ' + stars, phone: '+55 21 99999-0000', address: 'Rua Exemplo, 10', photo: null});
     assert.equal((await write(trama, 5.5, cookie)).status, 400);
     assert.equal((await write(trama, 1, cookie)).status, 200);
     const updated = await (await write(trama, stars, cookie)).json();
     assert.equal(updated.reviews.filter(review => review.mine).length, 1);
     assert.equal(updated.reviews.find(review => review.mine).author, 'Ana Nota ' + stars);
     if (stars === 5) {
-      assert.equal((await saveProfile(base, cookie, {firstName: 'Ana', lastName: 'Renomeada'})).status, 200);
+      const photo = 'data:image/png;base64,iVBORw0KGgo=';
+      assert.equal((await saveProfile(base, cookie, {firstName: 'Ana', lastName: 'Renomeada', photo: 'data:text/html;base64,PGI+'})).status, 400);
+      const renamed = await (await saveProfile(base, cookie, {firstName: 'Ana', lastName: 'Renomeada', photo})).json();
+      assert.equal(renamed.user.profile.photo, photo);
+      const kept = await (await saveProfile(base, cookie, {firstName: 'Ana', lastName: 'Renomeada'})).json();
+      assert.equal(kept.user.profile.photo, photo);
     }
   }
   const result = await (await fetch(route(trama))).json();
@@ -58,6 +63,8 @@ test('a avaliação do ateliê é única por conta e a média é pública', asyn
   assert(result.reviews.every(review => !review.mine && !('account_id' in review) && !('email' in review)));
   assert(!JSON.stringify(result).includes('99999') && !JSON.stringify(result).includes('Rua Exemplo'));
   assert.deepEqual(result.reviews.map(review => review.author).sort(), ['Ana Nota 4', 'Ana Nota 4.5', 'Ana Renomeada']);
+  assert.deepEqual(result.reviews.map(review => review.photo), [null, null, null].map((empty, index) =>
+    result.reviews[index].author === 'Ana Renomeada' ? 'data:image/png;base64,iVBORw0KGgo=' : empty));
   assert.deepEqual(await (await fetch(route('maker-BR-Barro de Sol'))).json(), {average: null, reviews: []});
 });
 

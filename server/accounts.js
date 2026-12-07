@@ -18,7 +18,7 @@ function sessionToken(request) {
   return token && /^[a-f0-9]{64}$/.test(token) ? token : null;
 }
 
-export function mountAccounts(app, db, env, sellerDetails) {
+export function mountAccounts(app, db, env, sellerDetails, photos) {
   const firebaseKey = env.FIREBASE_API_KEY?.trim();
   const config = {
     apiKey: firebaseKey,
@@ -33,9 +33,10 @@ export function mountAccounts(app, db, env, sellerDetails) {
   async function session(account) {
     let user = null;
     if (account) {
-      const details = await db.one('SELECT first_name, last_name, phone, address FROM handmade.account_details WHERE account_id = $1', [account.id]);
+      const details = await db.one('SELECT first_name, last_name, phone, address, photo FROM handmade.account_details WHERE account_id = $1', [account.id]);
       user = {id: account.id, email: account.email, profile: details ? {
         firstName: details.first_name, lastName: details.last_name, phone: details.phone, address: details.address,
+        photo: photos.url(details.photo),
       } : null};
     }
     if (!account?.can_sell) return {user, seller: null, items: [], orders: []};
@@ -177,10 +178,29 @@ export function mountAccounts(app, db, env, sellerDetails) {
         phone.length > 30 || !/^[+\d\s().-]*$/.test(phone) || address.length > 200) {
       return response.status(400).json({error: 'invalid_profile'});
     }
-    await db.run('INSERT INTO handmade.account_details (account_id, first_name, last_name, phone, address) VALUES ($1, $2, $3, $4, $5) ' +
+    // `photo`: omitted keeps the current one, '' removes it, a data URL replaces it.
+    const {photo: image} = request.body;
+    if (image !== undefined && image !== '' && (typeof image !== 'string' || image.length > 400_000 ||
+        !/^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(image))) {
+      return response.status(400).json({error: 'invalid_profile'});
+    }
+    const {id} = request.account;
+    const previous = (await db.one('SELECT photo FROM handmade.account_details WHERE account_id = $1', [id]))?.photo ?? '';
+    let photo = previous;
+    if (image !== undefined) {
+      try {
+        photo = image ? await photos.write(id, image) : '';
+      } catch (error) {
+        const status = {image_too_large: 413, invalid_listing: 400, photo_upload_failed: 503}[error.message];
+        if (status) return response.status(status).json({error: error.message === 'invalid_listing' ? 'invalid_profile' : error.message});
+        throw error;
+      }
+    }
+    await db.run('INSERT INTO handmade.account_details (account_id, first_name, last_name, phone, address, photo) VALUES ($1, $2, $3, $4, $5, $6) ' +
       'ON CONFLICT (account_id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, ' +
-      'phone = excluded.phone, address = excluded.address',
-      [request.account.id, firstName, lastName, phone, address]);
+      'phone = excluded.phone, address = excluded.address, photo = excluded.photo',
+      [id, firstName, lastName, phone, address, photo]);
+    if (photo !== previous) await photos.remove(previous);
     response.json(await session(request.account));
   });
 

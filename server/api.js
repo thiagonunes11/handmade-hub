@@ -154,7 +154,18 @@ export async function createApi(env = process.env) {
   });
 
   app.use(express.json({limit: '2mb'}));
-  mountAccounts(app, db, env, sellerDetails);
+  // A stored photo is a Storage key on Supabase and the data URL itself on SQLite.
+  const photos = {
+    url: stored => stored ? images.resolve({image: stored, imageKey: stored}).image : null,
+    write: async (id, image) => {
+      const photo = await images.write('avatars/' + id + '-' + randomUUID(), image);
+      return photo.imageKey ?? photo.image;
+    },
+    remove: async stored => {
+      if (stored && !stored.startsWith('data:') && images.remove) await images.remove(stored).catch(() => {});
+    },
+  };
+  mountAccounts(app, db, env, sellerDetails, photos);
 
   app.get('/listings', async (request, response) => {
     const [rows, examples] = await Promise.all([db.all(listings + ' ORDER BY l.created DESC'), demoCatalog.list()]);
@@ -227,7 +238,7 @@ export async function createApi(env = process.env) {
     response.status(201).json(images.resolve({...item, ...shopInfo, shopId: request.seller.id, availableStock}));
   });
 
-  mountReviews(app, db, demoCatalog, shopFor);
+  mountReviews(app, db, demoCatalog, shopFor, photos);
   orders.mount(app);
 
   app.use((request, response) => response.status(404).json({error: 'not_found'}));

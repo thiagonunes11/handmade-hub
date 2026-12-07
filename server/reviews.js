@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { studioKey } from '../src/catalog.js';
 
-export function mountReviews(app, db, demoCatalog, shopFor) {
+export function mountReviews(app, db, demoCatalog, shopFor, photos) {
   const route = '/studios/:key';
   async function resolveStudio(request, response, next) {
     const {key} = request.params;
@@ -34,7 +34,7 @@ export function mountReviews(app, db, demoCatalog, shopFor) {
   async function listReviews(request) {
     // The account's current profile name identifies the review; `author` keeps the name it was saved with.
     const rows = await db.all('SELECT r.id, COALESCE(d.first_name || \' \' || d.last_name, r.author) AS author, r.comment, ' +
-      'r.half_stars, r.account_id, r.updated FROM handmade.studio_reviews AS r ' +
+      'r.half_stars, r.account_id, r.updated, d.photo FROM handmade.studio_reviews AS r ' +
       'LEFT JOIN handmade.account_details AS d ON d.account_id = r.account_id ' +
       'WHERE r.studio = $1 ORDER BY r.updated DESC, r.id', [request.studio]);
     return {
@@ -42,7 +42,7 @@ export function mountReviews(app, db, demoCatalog, shopFor) {
       reviews: rows.map(row => {
         const mine = row.account_id === request.account?.id;
         return {
-          id: row.id, author: row.author, comment: row.comment, stars: row.half_stars / 2, mine,
+          id: row.id, author: row.author, photo: photos.url(row.photo), comment: row.comment, stars: row.half_stars / 2, mine,
           ...(mine && {version: Number(row.updated)}),
         };
       }),
