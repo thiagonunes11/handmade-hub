@@ -4,7 +4,7 @@ import AccountPage from './AccountPage.jsx';
 import Catalog from './Catalog.jsx';
 import Dialogs from './Dialogs.jsx';
 import SellerDashboard from './SellerDashboard.jsx';
-import { requestApi, serverMessage } from './api.js';
+import { readWithRetry, requestApi, serverMessage } from './api.js';
 import { BuyerOrders, Cart } from './Commerce.jsx';
 import { remainingStock } from './commerce.js';
 import { countries, displayCurrencies, displayPrice, itemCopy, locales, seed, studioKey } from './catalog.js';
@@ -53,7 +53,7 @@ export default function App() {
   const [published, setPublished] = useState(null);
   const [catalogStatus, setCatalogStatus] = useState('loading');
   const accountRevision = useRef(0);
-  const catalogRevision = useRef(0);
+  const catalogRequest = useRef(null);
   const studioHeading = useRef(null);
   const pendingStudioFocus = useRef(false);
   const [location, setLocation] = useState({country: 'BR', city: ''});
@@ -96,17 +96,20 @@ export default function App() {
     return () => window.removeEventListener('popstate', restorePage);
   }, []);
 
-  const refreshStock = useCallback(async signal => {
-    const revision = ++catalogRevision.current;
+  const refreshStock = useCallback(async () => {
+    catalogRequest.current?.abort();
+    const controller = new AbortController();
+    catalogRequest.current = controller;
+    const {signal} = controller;
     setCatalogStatus(current => current === 'ready' ? current : 'loading');
     try {
-      const listings = await requestApi('/listings', undefined, signal);
-      if (!signal?.aborted && revision === catalogRevision.current) {
+      const listings = await readWithRetry('/listings', signal);
+      if (!signal.aborted) {
         setPublished(listings);
         setCatalogStatus('ready');
       }
     } catch {
-      if (!signal?.aborted && revision === catalogRevision.current) setCatalogStatus('error');
+      if (!signal.aborted) setCatalogStatus('error');
     }
   }, []);
 
@@ -114,7 +117,7 @@ export default function App() {
     const controller = new AbortController();
     async function refresh() {
       const revision = ++accountRevision.current;
-      refreshStock(controller.signal);
+      refreshStock();
       try {
         const session = await requestApi('/account/session', undefined, controller.signal);
         if (!controller.signal.aborted && revision === accountRevision.current) setAccount(session);
@@ -126,8 +129,11 @@ export default function App() {
     }
     refresh();
     window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
     return () => {
       controller.abort();
+      catalogRequest.current?.abort();
+      window.removeEventListener('online', refresh);
       window.removeEventListener('focus', refresh);
     };
   }, [refreshStock]);
@@ -137,17 +143,20 @@ export default function App() {
     const controller = new AbortController();
     function refreshOnFocus() { setProfileAttempt(attempt => attempt + 1); }
     window.addEventListener('focus', refreshOnFocus);
-    requestApi('/studios/' + encodeURIComponent(key), undefined, controller.signal).then(profile => {
-      if (!controller.signal.aborted) setStudioInfo({key, profile});
+    window.addEventListener('online', refreshOnFocus);
+    setStudioInfo(previous => ({key, status: 'loading', profile: previous?.key === key ? previous.profile : null}));
+    readWithRetry('/studios/' + encodeURIComponent(key), controller.signal).then(profile => {
+      if (!controller.signal.aborted) setStudioInfo({key, status: 'ready', profile});
     }).catch(error => {
       if (!controller.signal.aborted) setStudioInfo(previous => ({
-        key, error: error.message,
-        profile: previous?.key === key && error.message !== 'studio_unavailable' ? previous.profile : null,
+        key, status: error.status === 404 ? 'missing' : 'failed',
+        profile: previous?.key === key && error.status !== 404 ? previous.profile : null,
       }));
     });
     return () => {
       controller.abort();
       window.removeEventListener('focus', refreshOnFocus);
+      window.removeEventListener('online', refreshOnFocus);
     };
   }, [key, sellerStudio, profileAttempt]);
 
@@ -184,12 +193,19 @@ export default function App() {
   });
   const publicItem = studio && visibleItems.find(item => !item.legacy);
   const loadedStudio = !localStudio && studioInfo?.key === key ? studioInfo : null;
-  const profile = studio && (loadedStudio?.profile ?? publicItem ?? visibleItems[0]);
-  const studioLoading = !localStudio && (sellerStudio ? !loadedStudio : catalogStatus === 'loading');
-  const studioUnavailable = sellerStudio ? loadedStudio?.error && loadedStudio.error !== 'studio_unavailable'
-    : !localStudio && catalogStatus === 'error' && key;
-  const studioMessage = studioLoading ? 'Carregando ateliê…'
-    : studioUnavailable ? 'Não foi possível carregar o perfil.' : 'Ateliê não encontrado.';
+  const missingStudio = loadedStudio?.status === 'missing';
+  const profile = studio && !missingStudio && (loadedStudio?.profile ?? publicItem ?? visibleItems[0]);
+  const profileFailed = sellerStudio && !profile && loadedStudio?.status === 'failed';
+  const itemsFailed = !localStudio && !missingStudio && !published && catalogStatus === 'error';
+  const studioLoading = !localStudio && (sellerStudio ? !missingStudio && !profileFailed : catalogStatus === 'loading');
+  const studioMessage = profileFailed && itemsFailed ? 'Não foi possível carregar o ateliê.'
+    : profileFailed ? 'Não foi possível carregar o perfil.'
+    : itemsFailed && !sellerStudio ? 'Não foi possível carregar as peças.'
+    : studioLoading ? 'Carregando ateliê…' : 'Ateliê não encontrado.';
+  function retryStudio() {
+    if (profileFailed) setProfileAttempt(n => n + 1);
+    if (itemsFailed) refreshStock();
+  }
   const studioReady = Boolean(profile) || !studioLoading;
 
   useEffect(() => {
@@ -533,23 +549,19 @@ export default function App() {
             <p className="meta">{profile.shopCity ?? profile.city} · {countryName(profile.shopCountry ?? profile.country)}</p>
             {profile.story && <><h2>{text('Sobre o ateliê')}</h2><p className="studio-story">{profile.story}</p></>}
           </> : <h1 ref={studioHeading} tabIndex={-1}>{text(studioMessage)}</h1>}
-          {sellerStudio && studioUnavailable && <>
-            {profile && <p role="alert">{text(studioMessage)}</p>}
-            <button type="button" className="secondary" onClick={() => setProfileAttempt(n => n + 1)}>
-              {text('Recarregar perfil')}
-            </button>
-          </>}
+          {(profileFailed || (!sellerStudio && !profile && itemsFailed)) &&
+            <button type="button" className="secondary" onClick={retryStudio}>{text('Tentar novamente')}</button>}
         </section>}
-        {studio && !localStudio && (profile || studioUnavailable) && catalogStatus !== 'ready' && (
+        {studio && !localStudio && !published && !missingStudio && !profileFailed && (sellerStudio || profile) && (
           <section aria-label={text('Peças do ateliê')}>
-            {catalogStatus === 'loading' ? <p role="status">{text('Carregando peças…')}</p> : <>
+            {itemsFailed ? <>
               <p role="alert">{text('Não foi possível carregar as peças.')}</p>
-              <button type="button" className="secondary" onClick={() => refreshStock()}>{text('Recarregar peças')}</button>
-            </>}
+              <button type="button" className="secondary" onClick={retryStudio}>{text('Tentar novamente')}</button>
+            </> : <p role="status">{text('Carregando peças…')}</p>}
           </section>
         )}
         {!isSeller && (exploring || buyerView === 'saved' ||
-          (profile && (localStudio || catalogStatus === 'ready' || (published && visibleItems.length)))) && <Catalog
+          (profile && (localStudio || published))) && <Catalog
           items={visibleItems} locale={locale} text={text} currency={currency} converted={converted}
           query={query} category={category} buyerView={buyerView} favorites={demo.favorites}
           onSearch={setQuery} onCategory={setCategory}

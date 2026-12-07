@@ -203,16 +203,16 @@ test('link da loja mantém perfil e avaliações após renomear e separa o ateli
   await guest.locator('.studio-rating').filter({hasText: '★ 3 (1)'}).waitFor();
   for (const width of [390, 1440]) {
     for (const [locale, loading, error, retry, empty] of [
-      ['pt-BR', 'Carregando peças…', 'Não foi possível carregar as peças.', 'Recarregar peças', 'Este ateliê ainda não tem peças na vitrine.'],
-      ['en', 'Loading items…', 'Could not load the items.', 'Reload items', 'This studio has no items on display yet.'],
-      ['es', 'Cargando piezas…', 'No se pudieron cargar las piezas.', 'Volver a cargar las piezas', 'Este taller aún no tiene piezas en su catálogo.'],
+      ['pt-BR', 'Carregando peças…', 'Não foi possível carregar as peças.', 'Tentar novamente', 'Este ateliê ainda não tem peças na vitrine.'],
+      ['en', 'Loading items…', 'Could not load the items.', 'Try again', 'This studio has no items on display yet.'],
+      ['es', 'Cargando piezas…', 'No se pudieron cargar las piezas.', 'Volver a intentar', 'Este taller aún no tiene piezas en su catálogo.'],
     ]) {
       const visitor = await openPage(t, locale, width);
       const failure = Promise.withResolvers();
       await visitor.route('**/api/listings', async route => {
         await failure.promise;
         await route.fulfill({status: 503, json: {error: 'server_error'}});
-      }, {times: 1});
+      }, {times: 3});
       try {
         await visitor.goto(share);
         await visitor.getByRole('heading', {name: shop.name, exact: true}).waitFor();
@@ -250,13 +250,12 @@ test('link da loja mantém perfil e avaliações após renomear e separa o ateli
   await comment.fill('Rascunho durante a atualização');
   const profilePath = '**/api/studios/shop-' + item.shopId;
   await page.route(profilePath, route => route.fulfill({status: 503, json: {error: 'server_error'}}), {times: 1});
+  const recovered = page.waitForResponse(response => response.url().endsWith('/api/studios/shop-' + item.shopId) && response.ok());
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  const retry = page.getByRole('button', {name: 'Recarregar perfil', includeHidden: true});
-  await retry.waitFor();
+  await recovered;
   assert.equal(await comment.inputValue(), 'Rascunho durante a atualização');
+  assert.equal(await page.getByRole('button', {name: 'Tentar novamente', includeHidden: true}).count(), 0);
   await page.keyboard.press('Escape');
-  await retry.click();
-  await retry.waitFor({state: 'detached'});
   await page.getByRole('heading', {name: 'Loja renomeada'}).waitFor();
   await guest.goto(studio);
   await guest.getByRole('heading', {name: 'Trama Carioca'}).waitFor();
@@ -396,35 +395,92 @@ test('resposta atrasada de A preserva o perfil e as avaliações de B', async t 
   assert.equal(page.url(), origin + b.url);
 });
 
-test('falhas simultâneas permitem recuperar perfil e peças separadamente', async t => {
+test('primeira visita recupera perfil e peças e só oferece nova tentativa após falha persistente', async t => {
   const page = await openPage(t, 'pt-BR', 1440);
   const shop = await createStudio(page.request, 'Ateliê sem peças');
-  const profile = page.getByRole('button', {name: 'Recarregar perfil', exact: true});
-  const items = page.getByRole('button', {name: 'Recarregar peças', exact: true});
+  const retry = page.getByRole('button', {name: 'Tentar novamente', exact: true});
   const empty = page.getByText('Este ateliê ainda não tem peças na vitrine.');
-  for (const first of [items, profile]) {
-    const requests = [];
-    const track = request => {
-      const path = new URL(request.url()).pathname;
-      if (path === shop.path || path === '/api/listings') requests.push(path);
-    };
-    for (const path of [shop.path, '/api/listings']) {
-      await page.route('**' + path, route => route.fulfill({status: 503, json: {error: 'server_error'}}), {times: 1});
+  const heading = page.getByRole('heading', {name: 'Ateliê sem peças'});
+  for (const [profileFailures, itemFailures] of [[1, 2], [3, 0], [0, 3], [3, 3]]) {
+    const paths = [shop.path, '/api/listings'];
+    const failures = [profileFailures, itemFailures];
+    const calls = [0, 0];
+    for (const [i, path] of paths.entries()) {
+      await page.route('**' + path, route => {
+        calls[i]++;
+        return calls[i] <= failures[i]
+          ? route.fulfill({status: 503, body: 'Service unavailable'})
+          : route.continue();
+      });
     }
     await page.goto(shop.url);
-    await page.getByText('Não foi possível carregar as peças.').waitFor();
-    await profile.waitFor();
-    await items.waitFor();
-    assert.equal(await empty.count(), 0);
-    page.on('request', track);
-    await first.click();
-    await first.waitFor({state: 'detached'});
-    const remaining = first === items ? profile : items;
-    await remaining.click();
-    await page.getByRole('heading', {name: 'Ateliê sem peças'}).waitFor();
+    assert.equal(await retry.count(), 0);
+    if (failures.includes(3)) {
+      if (profileFailures === 3 && itemFailures === 3) await page.getByText('Não foi possível carregar o ateliê.').waitFor();
+      await retry.waitFor();
+      assert.equal(await retry.count(), 1);
+      assert.deepEqual(calls, failures.map(n => Math.min(3, n + 1)));
+      await retry.click();
+    }
+    await heading.waitFor();
     await empty.waitFor();
-    assert.equal(await remaining.count(), 0);
-    page.off('request', track);
-    assert.deepEqual(requests, first === items ? ['/api/listings', shop.path] : [shop.path, '/api/listings']);
+    assert.equal(await retry.count(), 0);
+    assert.deepEqual(calls, failures.map(n => n + 1));
+    for (const path of paths) await page.unroute('**' + path);
   }
+});
+
+test('perfil inexistente encerra a consulta imediatamente', async t => {
+  const page = await openPage(t, 'pt-BR', 390);
+  const key = 'shop-' + randomUUID();
+  let requests = 0;
+  page.on('request', request => { if (request.url().endsWith('/api/studios/' + key)) requests++; });
+  await page.goto('/?view=studio&studio=' + key);
+  await page.getByRole('heading', {name: 'Ateliê não encontrado.'}).waitFor();
+  assert.equal(await page.getByRole('button', {name: 'Tentar novamente'}).count(), 0);
+  assert.equal(requests, 1);
+});
+
+test('503 vazio na primeira visita permite recuperar o perfil após três tentativas', async t => {
+  const page = await openPage(t, 'pt-BR', 390);
+  const shop = await createStudio(page.request, 'Ateliê do primeiro acesso');
+  // A resposta sintética preserva statusText vazio, como ocorre em HTTP/2.
+  await page.addInitScript(path => {
+    const fetch = window.fetch.bind(window);
+    let failures = 0;
+    window.fetch = (url, options) => {
+      if (url === path && ++failures <= 3) return Promise.resolve(new Response(null, {status: 503}));
+      return fetch(url, options);
+    };
+  }, shop.path);
+  await page.goto(shop.url);
+  await page.getByRole('heading', {name: 'Não foi possível carregar o perfil.'}).waitFor();
+  await page.getByRole('button', {name: 'Tentar novamente'}).click();
+  await page.getByRole('heading', {name: 'Ateliê do primeiro acesso'}).waitFor();
+});
+
+test('falha persistente com o rascunho aberto conserva texto e nota', async t => {
+  const page = await openPage(t, 'pt-BR', 390);
+  const shop = await createStudio(page.request, 'Ateliê do rascunho');
+  await page.goto(shop.url);
+  await page.locator('.studio-rating').click();
+  const dialog = page.getByRole('dialog');
+  const comment = dialog.getByLabel('Comentário (opcional)');
+  const stars = dialog.getByRole('radio', {name: '4,5 / 5', exact: true});
+  await comment.fill('A textura da cerâmica ficou linda.');
+  await stars.check();
+  let attempts = 0;
+  await page.route('**' + shop.path, route => {
+    attempts++;
+    return route.fulfill({status: 503, body: ''});
+  });
+  const exhausted = page.waitForResponse(response =>
+    response.url().endsWith(shop.path) && response.status() === 503 && attempts === 3);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await (await exhausted).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(attempts, 3);
+  assert(await dialog.isVisible());
+  assert.equal(await comment.inputValue(), 'A textura da cerâmica ficou linda.');
+  assert(await stars.isChecked());
 });
