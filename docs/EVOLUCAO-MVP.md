@@ -71,6 +71,8 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 
 ## Revisão da página de ateliê
 
+- Fechar e reabrir as avaliações durante o envio preserva a nota e o comentário. O formulário bloqueia outro envio até receber a resposta. Após um erro, o comprador pode corrigir ou reenviar a avaliação. Uma resposta atrasada de outro ateliê não altera o formulário atual.
+
 - Com a avaliação aberta, três falhas consecutivas na atualização do perfil preservam o comentário e a nota selecionada.
 - No Chromium com SQLite isolado, a navegação de volta a outro ateliê durante uma consulta atrasada preservou o título, a avaliação e o formulário do ateliê de destino.
 - Na primeira visita, perfil e peças fazem até duas novas tentativas para falhas temporárias. Se ainda faltar conteúdo, “Tentar novamente” recupera os dados pendentes. O botão também aparece quando o 503 do perfil vem sem corpo nem texto de status. Um perfil inexistente exibe o aviso imediatamente.

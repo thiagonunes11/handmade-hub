@@ -374,6 +374,17 @@ test('resposta atrasada de A preserva o perfil e as avaliações de B', async t 
       delivered.resolve();
     }
   });
+  const writePath = a.path + '/reviews';
+  await page.route('**' + writePath, async route => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const response = await route.fetch();
+    await release.promise;
+    await route.fulfill({response});
+  });
+  const write = page.waitForRequest(request => request.url().endsWith(writePath) && request.method() === 'PUT');
+  const saved = page.waitForResponse(response => response.url().endsWith(writePath) && response.request().method() === 'PUT');
+  await page.getByRole('button', {name: 'Salvar avaliação'}).click();
+  await write;
   const pending = page.waitForRequest('**' + a.path);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   try {
@@ -388,6 +399,8 @@ test('resposta atrasada de A preserva o perfil e as avaliações de B', async t 
     release.resolve();
   }
   await delivered.promise;
+  await (await saved).finished();
+  assert.equal((await (await page.request.get(writePath)).json()).reviews[0].comment, 'Rascunho exclusivo da Aurora');
   assert.equal(await comment.inputValue(), 'Comentário da Brisa');
   assert.equal(await page.getByText('Comentário da Aurora', {exact: true}).count(), 0);
   await page.keyboard.press('Escape');
@@ -484,3 +497,61 @@ test('falha persistente com o rascunho aberto conserva texto e nota', async t =>
   assert.equal(await comment.inputValue(), 'A textura da cerâmica ficou linda.');
   assert(await stars.isChecked());
 });
+
+for (const failFirst of [false, true]) {
+  const outcome = failFirst ? 'falha' : 'sucesso';
+  test('fechar e reabrir durante o envio mantém uma única gravação até ' + outcome, async t => {
+    const page = await openPage(t, 'pt-BR', failFirst ? 390 : 1440);
+    const shop = await createStudio(page.request, 'Ateliê do envio com ' + outcome);
+    const path = shop.path + '/reviews';
+    const release = Promise.withResolvers();
+    const first = page.waitForRequest(request => request.url().endsWith(path) && request.method() === 'PUT');
+    let writes = 0;
+    await page.route('**' + path, async route => {
+      if (route.request().method() !== 'PUT' || ++writes !== 1) return route.continue();
+      const response = failFirst ? null : await route.fetch();
+      await release.promise;
+      return response ? route.fulfill({response}) : route.fulfill({status: 503, body: ''});
+    });
+    await page.goto(shop.url);
+    const badge = page.locator('.studio-rating');
+    await badge.click();
+    const save = page.getByRole('button', {name: 'Salvar avaliação'});
+    const author = page.getByLabel('Nome público');
+    const comment = page.getByLabel('Comentário (opcional)');
+    const stars = page.getByRole('radio', {name: '4,5 / 5', exact: true});
+    await author.fill('Pessoa de teste');
+    await comment.fill('Primeira versão');
+    await stars.check();
+    try {
+      await save.click();
+      await first;
+      await page.keyboard.press('Escape');
+      await badge.click();
+      await save.waitFor();
+      assert(await save.isDisabled());
+      assert.equal(await author.inputValue(), 'Pessoa de teste');
+      assert.equal(await comment.inputValue(), 'Primeira versão');
+      assert(await stars.isChecked());
+      // Exercita também a guarda do manipulador, independentemente do botão.
+      await save.evaluate(button => button.form.requestSubmit());
+    } finally {
+      release.resolve();
+    }
+    const feedback = failFirst ? 'Não foi possível conectar ao servidor. Tente novamente.' : 'Avaliação salva.';
+    await page.getByRole('status').getByText(feedback).waitFor();
+    assert.equal(writes, 1);
+    assert(await save.isEnabled());
+    assert.equal(await comment.inputValue(), 'Primeira versão');
+    assert(await stars.isChecked());
+    await comment.fill('Segunda versão');
+    await page.getByRole('radio', {name: '5 / 5', exact: true}).check();
+    await save.click();
+    await page.getByRole('listitem').getByText('Segunda versão').waitFor();
+    assert.equal(writes, 2);
+    const {reviews, average} = await (await page.request.get(path)).json();
+    assert.equal(reviews.length, 1);
+    assert.equal(reviews[0].comment, 'Segunda versão');
+    assert.equal(average, 5);
+  });
+}

@@ -2,26 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import AccountLogin from './AccountLogin.jsx';
 import { requestApi, serverMessage } from './api.js';
 
-function ReviewForm({mine, locale, text, onSave}) {
+function ReviewForm({mine, busy, message, locale, text, onSave}) {
   const [stars, setStars] = useState(mine?.stars ?? 0);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
-  async function submit(event) {
+  function submit(event) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    setBusy(true);
-    setMessage('');
-    try {
-      await onSave({stars, author: fields.get('author'), comment: fields.get('comment')});
-      setMessage('Avaliação salva.');
-    } catch (error) {
-      setMessage(serverMessage(error));
-    } finally {
-      setBusy(false);
-    }
+    onSave({stars, author: fields.get('author'), comment: fields.get('comment')});
   }
   return <form className="form review-form" onSubmit={submit}>
-    <fieldset><legend>{text('Sua nota')}</legend>
+    <fieldset disabled={busy}><legend>{text('Sua nota')}</legend>
       <div className="rating-picker">
         <span aria-hidden="true" className="rating-fill" style={{'--fill': (stars * 20) + '%'}}>{Array.from({length: 5}, (_, index) => <span key={index}>★</span>)}</span>
         {Array.from({length: 10}, (_, i) => (i + 1) / 2).map(value =>
@@ -30,8 +19,8 @@ function ReviewForm({mine, locale, text, onSave}) {
       </div>
       <output>{stars ? stars.toLocaleString(locale) + ' / 5' : '—'}</output>
     </fieldset>
-    <label>{text('Nome público')}<input name="author" defaultValue={mine?.author} maxLength={55} required /></label>
-    <label>{text('Comentário (opcional)')}<textarea name="comment" defaultValue={mine?.comment} maxLength={500} rows={2} /></label>
+    <label>{text('Nome público')}<input disabled={busy} name="author" defaultValue={mine?.author} maxLength={55} required /></label>
+    <label>{text('Comentário (opcional)')}<textarea disabled={busy} name="comment" defaultValue={mine?.comment} maxLength={500} rows={2} /></label>
     <button type="submit" className="primary" disabled={busy}>{text('Salvar avaliação')}</button>
     {message && <p role="status">{text(message)}</p>}
   </form>;
@@ -40,12 +29,18 @@ function ReviewForm({mine, locale, text, onSave}) {
 export default function StudioReviews({studioId, maker, user, locale, text, onAuthenticate, onGoogle}) {
   const dialog = useRef(null);
   const reviewRevision = useRef(0);
+  const activeSave = useRef(null);
+  const [submission, setSubmission] = useState(null);
   const [open, setOpen] = useState(false);
   const [login, setLogin] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const path = '/studios/' + encodeURIComponent(studioId) + '/reviews';
   const userId = user?.id;
+  useEffect(() => {
+    setSubmission(null);
+    return () => { activeSave.current = null; };
+  }, [userId]);
   useEffect(() => {
     let controller;
     async function refresh() {
@@ -79,24 +74,45 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
   const score = data?.average?.toLocaleString(locale, {maximumFractionDigits: 1});
   const rating = (score ?? '—') + (data ? ' (' + data.reviews.length.toLocaleString(locale) + ')' : '');
   const mine = data?.reviews.find(review => review.mine);
+  const currentSubmission = submission?.userId === userId ? submission : null;
+
   async function save(draft) {
+    if (activeSave.current) return;
+    const pending = {userId, draft, busy: true};
+    activeSave.current = pending;
+    setSubmission(pending);
     reviewRevision.current += 1;
     try {
       const updated = await requestApi(path, draft, undefined, 'PUT');
+      if (activeSave.current !== pending) return;
       setResult({data: updated, userId});
       setError('');
+      setSubmission({userId, message: 'Avaliação salva.'});
+    } catch (failure) {
+      if (activeSave.current === pending) setSubmission({userId, draft, message: serverMessage(failure)});
     } finally {
-      reviewRevision.current += 1;
+      if (activeSave.current === pending) {
+        activeSave.current = null;
+        reviewRevision.current += 1;
+      }
     }
   }
 
   return <>
     <button className="studio-rating secondary" type="button" aria-haspopup="dialog"
       aria-label={text('Avaliações do ateliê') + ', ' + rating}
-      onClick={() => { setResult(null); setOpen(true); dialog.current.showModal(); }}>
+      onClick={() => {
+        if (!currentSubmission) setResult(null);
+        setOpen(true);
+        dialog.current.showModal();
+      }}>
       <span aria-hidden="true">★</span> {rating}
     </button>
-    <dialog ref={dialog} aria-labelledby="reviews-title" onClose={() => { setOpen(false); setLogin(false); }}>
+    <dialog ref={dialog} aria-labelledby="reviews-title" onClose={() => {
+      setOpen(false);
+      setLogin(false);
+      if (!activeSave.current) setSubmission(null);
+    }}>
       <button className="close" type="button" aria-label={text('Fechar')} onClick={() => dialog.current.close()}>×</button>
       {open && <>
         <h2 id="reviews-title">{text('Avaliações do ateliê')}</h2>
@@ -109,7 +125,8 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
             <strong>{review.author}</strong> <span>★ {review.stars.toLocaleString(locale)} / 5</span>
             {review.comment && <p>{review.comment}</p>}
           </li>)}</ul>
-          {user ? <ReviewForm key={user.id} mine={mine} locale={locale} text={text} onSave={save} />
+          {user ? <ReviewForm key={user.id} mine={currentSubmission?.draft ?? mine} busy={currentSubmission?.busy} message={currentSubmission?.message}
+              locale={locale} text={text} onSave={save} />
             : login ? <AccountLogin intent="review" text={text} onAuthenticate={onAuthenticate} onGoogle={onGoogle} />
             : <button className="primary" type="button" onClick={() => setLogin(true)}>{text('Entrar para avaliar')}</button>}
         </>}
