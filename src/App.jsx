@@ -479,7 +479,12 @@ export default function App() {
       <header className={isSeller ? 'top top--seller' : 'top'}>
         <div className="shell top-inner">
           <div className="top-identity">
-            <a className="brand" href="./"><span className="brand-mark" aria-hidden="true">✳</span> handmade<span>hub</span></a>
+            <a className="brand" href="./" onClick={event => {
+              if (!isPlainClick(event)) return;
+              event.preventDefault();
+              setView(null);
+              showCatalog('explore');
+            }}><span className="brand-mark" aria-hidden="true">✳</span> handmade<span>hub</span></a>
             <nav className="top-tools" aria-label={text('Menu principal')}>
               {!isSeller && buyerTabs.map(tab => (
                 <button key={tab.id} type="button" className="plain buyer-tab" aria-pressed={buyerView === tab.id} onClick={() => showCatalog(tab.id)}>
