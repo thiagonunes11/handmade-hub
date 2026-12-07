@@ -23,8 +23,8 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
   // `photo` in a request: omitted keeps the current one, '' removes it, a data URL replaces it.
   const invalidPhoto = image => image !== undefined && image !== '' &&
     (typeof image !== 'string' || image.length > 400_000 || !photoPattern.test(image));
-  async function replacePhoto(image, previous) {
-    if (image === undefined) return previous;
+  // Uploads a replacement photo; returns '' when the request keeps or removes the current one.
+  async function uploadPhoto(image) {
     if (!image) return '';
     try {
       return await photos.write(image);
@@ -197,30 +197,32 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
     const {photo: image} = request.body;
     if (invalidPhoto(image)) return response.status(400).json({error: 'invalid_profile'});
     const {id} = request.account;
-    const saved = await db.one('SELECT first_name, last_name, photo FROM handmade.account_details WHERE account_id = $1', [id]);
-    const previous = saved?.photo ?? '';
-    let photo;
+    let uploaded;
     try {
-      photo = await replacePhoto(image, previous);
+      uploaded = await uploadPhoto(image);
     } catch (error) {
       if (!error.status) throw error;
       return response.status(error.status).json({error: error.message === 'invalid_photo' ? 'invalid_profile' : error.message});
     }
-    // A photo uploaded for a save that fails is removed again, so Storage keeps no orphan.
-    const discard = async error => {
-      if (photo !== previous) await photos.remove(photo);
-      throw error;
-    };
-    await db.transaction(async tx => {
+    // The current photo is read under the account lock, so a concurrent save can't be undone or orphaned.
+    const previous = await db.transaction(async tx => {
+      await tx.lock(['account:details:' + id]);
+      const saved = await tx.one('SELECT first_name, last_name, photo FROM handmade.account_details WHERE account_id = $1', [id]);
+      const current = saved?.photo ?? '';
       await tx.run('INSERT INTO handmade.account_details (account_id, first_name, last_name, phone, address, photo) VALUES ($1, $2, $3, $4, $5, $6) ' +
         'ON CONFLICT (account_id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, ' +
         'phone = excluded.phone, address = excluded.address, photo = excluded.photo',
-        [id, firstName, lastName, phone, address, photo]);
+        [id, firstName, lastName, phone, address, image === undefined ? current : uploaded]);
       // Reviews published under the profile name follow a rename; ones published under another name keep it.
       if (saved) await tx.run('UPDATE handmade.studio_reviews SET author = $1 WHERE account_id = $2 AND author = $3',
         [firstName + ' ' + lastName, id, [saved.first_name, saved.last_name].filter(Boolean).join(' ')]);
-    }).catch(discard);
-    if (photo !== previous) await photos.remove(previous);
+      return current;
+    }).catch(async error => {
+      // A photo uploaded for a save that fails is removed again, so Storage keeps no orphan.
+      if (uploaded) await photos.remove(uploaded);
+      throw error;
+    });
+    if (image !== undefined) await photos.remove(previous);
     response.json(await session(request.account));
   });
 
@@ -234,10 +236,10 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
         invalidPhoto(image)) {
       return response.status(400).json({error: 'invalid_shop'});
     }
-    const previous = (await studios.ensure(request.account.id)).photo;
+    await studios.ensure(request.account.id);
     let photo;
     try {
-      photo = await replacePhoto(image, previous);
+      photo = await uploadPhoto(image);
     } catch (error) {
       if (!error.status) throw error;
       return response.status(error.status).json({error: error.message === 'invalid_photo' ? 'invalid_shop' : error.message});
@@ -245,8 +247,11 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
 
     const nameKey = name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
     const {id} = request.account;
+    let previous = '';
     const error = await db.transaction(async tx => {
       await tx.lock(['shop:account:' + id, 'shop:name:' + nameKey]);
+      // Read under the account lock, so only the photo this save actually replaces is removed afterwards.
+      previous = (await tx.one('SELECT photo FROM handmade.studio_profiles WHERE account_id = $1', [id]))?.photo ?? '';
       const existing = await tx.one('SELECT accepted FROM handmade.shops WHERE account_id = $1', [id]);
       if (!existing && handmade !== true) return 'seller_terms_required';
       const nameTaken = await tx.one('SELECT account_id FROM handmade.shops WHERE name_key = $1 AND account_id <> $2', [nameKey, id]);
@@ -258,17 +263,17 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
         [id, nameKey, name, country, city, story, existing?.accepted ?? Date.now()],
       );
       await tx.run('UPDATE handmade.account_profiles SET can_sell = 1 WHERE account_id = $1', [id]);
-      if (photo !== previous) await tx.run('UPDATE handmade.studio_profiles SET photo = $1 WHERE account_id = $2', [photo, id]);
+      if (image !== undefined) await tx.run('UPDATE handmade.studio_profiles SET photo = $1 WHERE account_id = $2', [photo, id]);
       return null;
     }).catch(async failure => {
-      if (photo !== previous) await photos.remove(photo);
+      if (photo) await photos.remove(photo);
       throw failure;
     });
     if (error) {
-      if (photo !== previous) await photos.remove(photo);
+      if (photo) await photos.remove(photo);
       return response.status(error === 'shop_name_taken' ? 409 : 400).json({error});
     }
-    if (photo !== previous) await photos.remove(previous);
+    if (image !== undefined) await photos.remove(previous);
     response.json(await session({...request.account, can_sell: 1}));
   });
 }
