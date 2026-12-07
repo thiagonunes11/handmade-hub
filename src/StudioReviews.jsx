@@ -3,14 +3,14 @@ import AccountLogin from './AccountLogin.jsx';
 import Avatar from './Avatar.jsx';
 import { requestApi, serverMessage } from './api.js';
 
-function ReviewForm({mine, busy, message, locale, text, onSave, onCancel}) {
+function ReviewForm({mine, busy, message, locale, text, onSave, onCancel, onInput}) {
   const [stars, setStars] = useState(mine?.stars ?? 0);
   function submit(event) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     onSave({stars, comment: fields.get('comment')});
   }
-  return <form className="form review-form" onSubmit={submit}>
+  return <form className="form review-form" onSubmit={submit} onInput={onInput}>
     <fieldset disabled={busy}><legend>{text('Sua nota')}</legend>
       <div className="rating-picker">
         <span aria-hidden="true" className="rating-fill" style={{'--fill': (stars * 20) + '%'}}>{Array.from({length: 5}, (_, index) => <span key={index}>★</span>)}</span>
@@ -176,6 +176,8 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
             </>
             : user ? <ReviewForm key={user.id} mine={currentSubmission?.draft ?? mine} busy={currentSubmission?.busy} message={currentSubmission?.message}
               locale={locale} text={text} onSave={save}
+              // Once the person starts typing, a list refresh must not close the form; saving reports any conflict.
+              onInput={() => { if (!editing) setEditing(true); }}
               onCancel={mine && !currentSubmission?.busy ? () => { setEditing(false); setSubmission(null); } : undefined} />
             : <button className="primary" type="button" onClick={() => setLogin(true)}>{text('Entrar para avaliar')}</button>}
         </>}

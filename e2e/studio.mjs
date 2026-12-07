@@ -856,3 +856,29 @@ test('erro 500 ao salvar perfil ou loja mantém os dados para tentar de novo', a
   const {seller} = await (await page.request.get('/api/account/session')).json();
   assert.match(seller.shop.photo, /^data:image\//);
 });
+
+test('atualizar a lista mantém aberto o rascunho da primeira avaliação e o conflito aparece ao salvar', async t => {
+  const network = {'X-Forwarded-For': '203.0.113.27'};
+  const page = await openPage(t, 'pt-BR', 1440, network);
+  const shop = await createStudio(page.request, 'Ateliê do rascunho aberto');
+  const path = shop.path + '/reviews';
+  const credentials = {email: randomUUID() + '@example.test', password: randomUUID()};
+  assert.equal((await page.request.post('/api/account/register', {data: credentials})).status(), 200);
+  assert.equal((await page.request.put('/api/account/profile', {data: {firstName: 'Pessoa', lastName: 'de teste'}})).status(), 200);
+  const other = await openPage(t, 'pt-BR', 390, network);
+  assert.equal((await other.request.post('/api/account/login', {data: credentials})).status(), 200);
+  await page.goto(shop.url);
+  await page.locator('.studio-rating').click();
+  const comment = page.getByLabel('Comentário (opcional)');
+  await comment.fill('Rascunho em andamento');
+  await page.getByRole('radio', {name: '3 / 5', exact: true}).check();
+  assert.equal((await other.request.put(path, {data: {stars: 5, comment: 'Publicada na sessão B'}})).status(), 200);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.getByRole('listitem').getByText('Publicada na sessão B').waitFor();
+  assert.equal(await comment.inputValue(), 'Rascunho em andamento');
+  await page.getByRole('button', {name: 'Salvar avaliação'}).click();
+  await page.getByRole('status').getByText('Sua avaliação foi alterada em outra sessão.', {exact: false}).waitFor();
+  assert.equal(await comment.inputValue(), 'Rascunho em andamento');
+  const current = await (await page.request.get(path)).json();
+  assert.equal(current.reviews[0].comment, 'Publicada na sessão B');
+});
