@@ -102,7 +102,10 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
     <button className="studio-rating secondary" type="button" aria-haspopup="dialog"
       aria-label={text('Avaliações do ateliê') + ', ' + rating}
       onClick={() => {
-        if (!currentSubmission) setResult(null);
+        if (!currentSubmission?.draft) {
+          setResult(null);
+          setSubmission(null);
+        }
         setOpen(true);
         dialog.current.showModal();
       }}>

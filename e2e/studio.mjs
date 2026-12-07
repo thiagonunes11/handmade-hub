@@ -15,7 +15,7 @@ const studio = '/?view=studio&studio=maker-BR-Trama%20Carioca';
 
 before(async () => {
   directory = await mkdtemp(join(tmpdir(), 'handmade-studio-'));
-  api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: join(directory, 'test.sqlite')});
+  api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: join(directory, 'test.sqlite'), HANDMADE_TRUST_PROXY: '1'});
   server = express().use('/api', api.app).use(express.static('dist')).listen(0, '127.0.0.1');
   await once(server, 'listening');
   origin = 'http://127.0.0.1:' + server.address().port;
@@ -38,8 +38,8 @@ after(async () => {
   if (directory) await rm(directory, {recursive: true, force: true});
 });
 
-async function openPage(t, locale, width) {
-  const page = await browser.newPage({baseURL: origin, locale, viewport: {width, height: 850}});
+async function openPage(t, locale, width, extraHTTPHeaders) {
+  const page = await browser.newPage({baseURL: origin, locale, viewport: {width, height: 850}, extraHTTPHeaders});
   t.after(() => page.context().close());
   page.setDefaultTimeout(8000);
   return page;
@@ -555,3 +555,56 @@ for (const failFirst of [false, true]) {
     assert.equal(average, 5);
   });
 }
+
+test('envio concluído com o formulário fechado reabre com a avaliação salva em outra sessão', async t => {
+  // Outro endereço de origem evita o limite de autenticação já consumido pelos testes anteriores.
+  const network = {'X-Forwarded-For': '203.0.113.7'};
+  const page = await openPage(t, 'pt-BR', 390, network);
+  const shop = await createStudio(page.request, 'Ateliê de duas sessões');
+  const path = shop.path + '/reviews';
+  const credentials = {email: randomUUID() + '@example.test', password: randomUUID()};
+  assert.equal((await page.request.post('/api/account/register', {data: credentials})).status(), 200);
+  const other = await openPage(t, 'pt-BR', 1440, network);
+  assert.equal((await other.request.post('/api/account/login', {data: credentials})).status(), 200);
+  const release = Promise.withResolvers();
+  const delivered = Promise.withResolvers();
+  await page.route('**' + path, async route => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const response = await route.fetch();
+    await release.promise;
+    await route.fulfill({response});
+    delivered.resolve();
+  });
+  await page.goto(shop.url);
+  const badge = page.locator('.studio-rating');
+  await badge.click();
+  const author = page.getByLabel('Nome público');
+  const comment = page.getByLabel('Comentário (opcional)');
+  await author.fill('Compradora');
+  await comment.fill('Inicial');
+  await page.getByRole('radio', {name: '3 / 5', exact: true}).check();
+  const saved = page.waitForResponse(response => response.url().endsWith(path) && response.request().method() === 'PUT');
+  await page.getByRole('button', {name: 'Salvar avaliação'}).click();
+  await page.keyboard.press('Escape');
+  release.resolve();
+  await delivered.promise;
+  await (await saved).finished();
+  await page.unroute('**' + path);
+  await badge.filter({hasText: '★ 3 (1)'}).waitFor();
+  const update = await other.request.put(path, {data: {stars: 5, author: 'Compradora', comment: 'Editado na outra sessão'}});
+  assert.equal(update.status(), 200);
+  const updated = await update.json();
+  assert.equal(updated.average, 5);
+  assert.equal(updated.reviews[0].comment, 'Editado na outra sessão');
+  await badge.click();
+  await page.getByRole('listitem').getByText('Editado na outra sessão').waitFor();
+  assert.equal(await comment.inputValue(), 'Editado na outra sessão');
+  assert(await page.getByRole('radio', {name: '5 / 5', exact: true}).isChecked());
+  await comment.fill('Só o comentário mudou');
+  await page.getByRole('button', {name: 'Salvar avaliação'}).click();
+  await page.getByRole('listitem').getByText('Só o comentário mudou').waitFor();
+  const {reviews, average} = await (await page.request.get(path)).json();
+  assert.equal(reviews.length, 1);
+  assert.equal(reviews[0].stars, 5);
+  assert.equal(average, 5);
+});
