@@ -919,3 +919,33 @@ test('salvar espera o processamento da foto e usa só a última escolhida', asyn
   const {user} = await (await page.request.get('/api/account/session')).json();
   assert.equal(user.profile.photo, latest);
 });
+
+test('resposta atrasada ao salvar o perfil não restaura a conta depois de sair', async t => {
+  const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.29'});
+  const email = randomUUID() + '@example.test';
+  assert.equal((await page.request.post('/api/account/register', {data: {email, password: randomUUID()}})).status(), 200);
+  assert.equal((await page.request.put('/api/account/profile', {data: {firstName: 'Rita', lastName: 'Atraso'}})).status(), 200);
+  let deliver;
+  const held = new Promise(resolve => { deliver = resolve; });
+  let answered;
+  const delivered = new Promise(resolve => { answered = resolve; });
+  await page.route('**/api/account/profile', async route => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({response});
+    answered();
+  }, {times: 1});
+  await page.goto('/?view=account');
+  await page.getByRole('button', {name: 'Editar perfil'}).click();
+  await page.getByLabel('Telefone (opcional)').fill('+55 83 97777-0000');
+  await page.getByRole('button', {name: 'Salvar perfil'}).click();
+  await page.getByRole('button', {name: 'Voltar para Minha conta'}).click();
+  await page.getByRole('button', {name: 'Sair da conta'}).click();
+  await page.getByRole('button', {name: 'Entrar'}).waitFor();
+  deliver();
+  await delivered;
+  await page.waitForTimeout(300);
+  assert.equal(await page.getByText(email).count(), 0);
+  assert.equal(await page.getByRole('button', {name: 'Sair da conta'}).count(), 0);
+  assert.equal(await page.getByText('Perfil salvo.').count(), 0);
+});

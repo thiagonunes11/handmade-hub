@@ -55,6 +55,8 @@ export default function App() {
   const [published, setPublished] = useState(null);
   const [catalogStatus, setCatalogStatus] = useState('loading');
   const accountRevision = useRef(0);
+  // Changes when someone signs in or out, so answers meant for the previous session are dropped.
+  const sessionRevision = useRef(0);
   const catalogRequest = useRef(null);
   const studioHeading = useRef(null);
   const pendingStudioFocus = useRef(false);
@@ -337,6 +339,7 @@ export default function App() {
   }
 
   function finishSignIn(session, intent) {
+    sessionRevision.current += 1;
     accountRevision.current += 1;
     setAccount(session);
     if (intent === 'review') return;
@@ -376,7 +379,9 @@ export default function App() {
   }
 
   async function saveProfile(profile) {
+    const revision = sessionRevision.current;
     const session = await requestApi('/account/profile', profile, undefined, 'PUT');
+    if (revision !== sessionRevision.current) return;
     accountRevision.current += 1;
     setAccount(session);
     setEditingProfile(false);
@@ -387,6 +392,7 @@ export default function App() {
     setEditingProfile(false);
     try {
       const sellerAccount = await requestApi('/account/logout', {});
+      sessionRevision.current += 1;
       accountRevision.current += 1;
       setAccount(sellerAccount);
       if (buyerView === 'account') updateDemo({role: 'buyer'});
