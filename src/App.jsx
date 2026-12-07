@@ -135,6 +135,8 @@ export default function App() {
   useEffect(() => {
     if (!sellerStudio) return;
     const controller = new AbortController();
+    function refreshOnFocus() { setProfileAttempt(attempt => attempt + 1); }
+    window.addEventListener('focus', refreshOnFocus);
     requestApi('/studios/' + encodeURIComponent(key), undefined, controller.signal).then(profile => {
       if (!controller.signal.aborted) setStudioInfo({key, profile});
     }).catch(error => {
@@ -143,8 +145,11 @@ export default function App() {
         profile: previous?.key === key && error.message !== 'studio_unavailable' ? previous.profile : null,
       }));
     });
-    return () => controller.abort();
-  }, [key, sellerStudio, published, profileAttempt]);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', refreshOnFocus);
+    };
+  }, [key, sellerStudio, profileAttempt]);
 
   function updateDemo(changes) {
     const next = {...demoRef.current, ...changes};
@@ -184,7 +189,7 @@ export default function App() {
   const studioUnavailable = sellerStudio ? loadedStudio?.error && loadedStudio.error !== 'studio_unavailable'
     : !localStudio && catalogStatus === 'error' && key;
   const studioMessage = studioLoading ? 'Carregando ateliê…'
-    : studioUnavailable ? 'Não foi possível conectar ao servidor. Tente novamente.' : 'Ateliê não encontrado.';
+    : studioUnavailable ? 'Não foi possível carregar o perfil.' : 'Ateliê não encontrado.';
   const studioReady = Boolean(profile) || !studioLoading;
 
   useEffect(() => {
@@ -531,7 +536,7 @@ export default function App() {
           {sellerStudio && studioUnavailable && <>
             {profile && <p role="alert">{text(studioMessage)}</p>}
             <button type="button" className="secondary" onClick={() => setProfileAttempt(n => n + 1)}>
-              {text('Tentar novamente')}
+              {text('Recarregar perfil')}
             </button>
           </>}
         </section>}
@@ -539,7 +544,7 @@ export default function App() {
           <section aria-label={text('Peças do ateliê')}>
             {catalogStatus === 'loading' ? <p role="status">{text('Carregando peças…')}</p> : <>
               <p role="alert">{text('Não foi possível carregar as peças.')}</p>
-              <button type="button" className="secondary" onClick={() => refreshStock()}>{text('Tentar novamente')}</button>
+              <button type="button" className="secondary" onClick={() => refreshStock()}>{text('Recarregar peças')}</button>
             </>}
           </section>
         )}

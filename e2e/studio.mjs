@@ -203,9 +203,9 @@ test('link da loja mantém perfil e avaliações após renomear e separa o ateli
   await guest.locator('.studio-rating').filter({hasText: '★ 3 (1)'}).waitFor();
   for (const width of [390, 1440]) {
     for (const [locale, loading, error, retry, empty] of [
-      ['pt-BR', 'Carregando peças…', 'Não foi possível carregar as peças.', 'Tentar novamente', 'Este ateliê ainda não tem peças na vitrine.'],
-      ['en', 'Loading items…', 'Could not load the items.', 'Try again', 'This studio has no items on display yet.'],
-      ['es', 'Cargando piezas…', 'No se pudieron cargar las piezas.', 'Volver a intentar', 'Este taller aún no tiene piezas en su catálogo.'],
+      ['pt-BR', 'Carregando peças…', 'Não foi possível carregar as peças.', 'Recarregar peças', 'Este ateliê ainda não tem peças na vitrine.'],
+      ['en', 'Loading items…', 'Could not load the items.', 'Reload items', 'This studio has no items on display yet.'],
+      ['es', 'Cargando piezas…', 'No se pudieron cargar las piezas.', 'Volver a cargar las piezas', 'Este taller aún no tiene piezas en su catálogo.'],
     ]) {
       const visitor = await openPage(t, locale, width);
       const failure = Promise.withResolvers();
@@ -251,7 +251,7 @@ test('link da loja mantém perfil e avaliações após renomear e separa o ateli
   const profilePath = '**/api/studios/shop-' + item.shopId;
   await page.route(profilePath, route => route.fulfill({status: 503, json: {error: 'server_error'}}), {times: 1});
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  const retry = page.locator('.studio-profile button').filter({hasText: 'Tentar novamente'});
+  const retry = page.getByRole('button', {name: 'Recarregar perfil', includeHidden: true});
   await retry.waitFor();
   assert.equal(await comment.inputValue(), 'Rascunho durante a atualização');
   await page.keyboard.press('Escape');
@@ -327,4 +327,104 @@ test('ateliê salvo no navegador abre localmente e respeita o histórico', async
   assert.equal(await heading.count(), 0);
   await page.goForward();
   await heading.waitFor();
+});
+
+async function createStudio(request, name) {
+  const signup = await request.post('/api/account/register', {data: {
+    email: randomUUID() + '@example.test', password: randomUUID(),
+  }});
+  assert.equal(signup.status(), 200);
+  const {user} = await signup.json();
+  const shop = {name, country: 'BR', city: 'João Pessoa', story: '', handmade: true};
+  assert.equal((await request.post('/api/account/sell', {data: shop})).status(), 200);
+  return {path: '/api/studios/shop-' + user.id, url: '/?view=studio&studio=shop-' + user.id};
+}
+
+test('resposta atrasada de A preserva o perfil e as avaliações de B', async t => {
+  const page = await openPage(t, 'pt-BR', 390);
+  const seller = await openPage(t, 'pt-BR', 1440);
+  const a = await createStudio(seller.request, 'Cerâmica Aurora');
+  const b = await createStudio(page.request, 'Bordados Brisa');
+  const listing = await seller.request.post('/api/listings', {data: {
+    country: 'BR', city: 'João Pessoa', handmade: true, title: 'Vaso Aurora', description: '', price: 18, category: 'Cerâmica',
+    image: 'data:image/png;base64,iVBORw0KGgo=', fulfillment: {mode: 'ready', stock: 1},
+  }});
+  assert.equal(listing.status(), 201);
+  for (const [shop, comment] of [[a, 'Comentário da Aurora'], [b, 'Comentário da Brisa']]) {
+    assert.equal((await page.request.put(shop.path + '/reviews', {data: {
+      author: 'Visitante', stars: 4, comment,
+    }})).status(), 200);
+  }
+  await page.goto(b.url);
+  const heading = page.getByRole('heading', {name: 'Bordados Brisa', exact: true});
+  await heading.waitFor();
+  await page.getByRole('link', {name: 'Voltar ao catálogo'}).click();
+  await page.locator('.item-open').filter({hasText: 'Vaso Aurora'}).click();
+  await page.getByRole('link', {name: 'Ver ateliê'}).click();
+  await page.locator('.studio-rating').click();
+  const comment = page.getByLabel('Comentário (opcional)');
+  await comment.fill('Rascunho exclusivo da Aurora');
+  const release = Promise.withResolvers();
+  const delivered = Promise.withResolvers();
+  await page.route('**' + a.path, async route => {
+    try {
+      const response = await route.fetch();
+      await release.promise;
+      await route.fulfill({response});
+    } finally {
+      delivered.resolve();
+    }
+  });
+  const pending = page.waitForRequest('**' + a.path);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  try {
+    await pending;
+    await page.goBack();
+    await page.getByRole('searchbox').waitFor();
+    await page.goBack();
+    await heading.waitFor();
+    await page.locator('.studio-rating').click();
+    await page.getByRole('listitem').getByText('Comentário da Brisa', {exact: true}).waitFor();
+  } finally {
+    release.resolve();
+  }
+  await delivered.promise;
+  assert.equal(await comment.inputValue(), 'Comentário da Brisa');
+  assert.equal(await page.getByText('Comentário da Aurora', {exact: true}).count(), 0);
+  await page.keyboard.press('Escape');
+  assert.equal(await heading.count(), 1);
+  assert.equal(page.url(), origin + b.url);
+});
+
+test('falhas simultâneas permitem recuperar perfil e peças separadamente', async t => {
+  const page = await openPage(t, 'pt-BR', 1440);
+  const shop = await createStudio(page.request, 'Ateliê sem peças');
+  const profile = page.getByRole('button', {name: 'Recarregar perfil', exact: true});
+  const items = page.getByRole('button', {name: 'Recarregar peças', exact: true});
+  const empty = page.getByText('Este ateliê ainda não tem peças na vitrine.');
+  for (const first of [items, profile]) {
+    const requests = [];
+    const track = request => {
+      const path = new URL(request.url()).pathname;
+      if (path === shop.path || path === '/api/listings') requests.push(path);
+    };
+    for (const path of [shop.path, '/api/listings']) {
+      await page.route('**' + path, route => route.fulfill({status: 503, json: {error: 'server_error'}}), {times: 1});
+    }
+    await page.goto(shop.url);
+    await page.getByText('Não foi possível carregar as peças.').waitFor();
+    await profile.waitFor();
+    await items.waitFor();
+    assert.equal(await empty.count(), 0);
+    page.on('request', track);
+    await first.click();
+    await first.waitFor({state: 'detached'});
+    const remaining = first === items ? profile : items;
+    await remaining.click();
+    await page.getByRole('heading', {name: 'Ateliê sem peças'}).waitFor();
+    await empty.waitFor();
+    assert.equal(await remaining.count(), 0);
+    page.off('request', track);
+    assert.deepEqual(requests, first === items ? ['/api/listings', shop.path] : [shop.path, '/api/listings']);
+  }
 });

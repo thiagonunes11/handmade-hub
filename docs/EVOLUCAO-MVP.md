@@ -72,6 +72,8 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 ## Revisão da página de ateliê
 
 - Uma falha temporária na atualização do perfil mantém a avaliação em edição. O comprador pode repetir a consulta na página do ateliê.
+- No Chromium com SQLite isolado, a navegação de volta a outro ateliê durante uma consulta atrasada preservou o título, a avaliação e o formulário do ateliê de destino.
+- Se perfil e peças falharem ao abrir uma loja sem anúncios, cada botão identifica e repete sua própria consulta. O teste de navegador confirmou a recuperação nas duas ordens.
 - Anúncios antigos salvos no navegador abrem o ateliê local por um botão. Anúncios do catálogo público continuam oferecendo um link compartilhável.
 
 ## Referências de produto
