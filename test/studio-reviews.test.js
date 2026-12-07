@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { createApi } from '../server/api.js';
 
@@ -36,7 +37,9 @@ test('a avaliação do ateliê é única por conta e a média é pública', asyn
     });
     assert.equal(account.status, 200);
     const cookie = account.headers.getSetCookie()[0].split(';')[0];
-    assert.equal((await write(trama, 4, cookie)).status, 403);
+    const withoutProfile = await write(trama, 4, cookie);
+    assert.equal(withoutProfile.status, 403);
+    assert.equal((await withoutProfile.json()).error, 'profile_required');
     assert.equal((await saveProfile(base, cookie, {firstName: ' ', lastName: 'Teste'})).status, 400);
     assert.equal((await saveProfile(base, cookie, {firstName: 'Ana', lastName: 'Teste', phone: 'abc'})).status, 400);
     const saved = await (await saveProfile(base, cookie, {
@@ -156,4 +159,77 @@ test('o ateliê usa um identificador público, aceita o link antigo e guarda a f
   assert.equal(legacy.key, 'shop-' + seller.shop.handle);
   assert.deepEqual(await (await fetch(base + '/studios/shop-' + user.id + '/reviews')).json(), publicReviews);
   assert.equal((await fetch(base + '/studios/shop-zzzzzzzzzzzz')).status, 404);
+});
+
+async function startApi(t, file) {
+  const api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: file});
+  const server = api.app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  let stopped;
+  const stop = () => stopped ??= (async () => {
+    await server[Symbol.asyncDispose]();
+    await api.close();
+  })();
+  t.after(stop);
+  return {base: 'http://127.0.0.1:' + server.address().port, stop};
+}
+
+async function register(base, email) {
+  const account = await fetch(base + '/account/register', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({email, password: 'local-test-only'}),
+  });
+  return {cookie: account.headers.getSetCookie()[0].split(';')[0], user: (await account.json()).user};
+}
+
+test('a avaliação publicada antes do perfil mantém o nome público escolhido', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'studio-reviews-'));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const file = join(dir, 'reviews.sqlite');
+  const {base} = await startApi(t, file);
+  const route = base + '/studios/' + encodeURIComponent('maker-BR-Trama Carioca') + '/reviews';
+  const {cookie, user} = await register(base, 'apelido@example.test');
+  const db = new DatabaseSync(file);
+  t.after(() => db.close());
+  // A review saved before profiles existed, under the public name the buyer typed.
+  db.prepare('INSERT INTO studio_reviews (studio, account_id, id, half_stars, author, comment, updated) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run('maker-BR-Trama Carioca', user.id, 'antiga', 8, 'Ju', 'Antiga', 1);
+  const photo = 'data:image/png;base64,iVBORw0KGgo=';
+  assert.equal((await saveProfile(base, cookie, {firstName: 'Juliana', lastName: 'Sobrenome', photo})).status, 200);
+  const [old] = (await (await fetch(route)).json()).reviews;
+  assert.equal(old.author, 'Ju');
+  assert.equal(old.photo, null);
+
+  const edited = await fetch(route, {
+    method: 'PUT', headers: {'Content-Type': 'application/json', cookie}, body: JSON.stringify({stars: 5, comment: 'Editada'}),
+  });
+  assert.equal(edited.status, 200);
+  assert.deepEqual((await (await fetch(route)).json()).reviews.map(review => [review.author, review.photo]), [['Juliana Sobrenome', photo]]);
+  assert.equal((await saveProfile(base, cookie, {firstName: 'Juliana', lastName: 'Renomeada'})).status, 200);
+  assert.equal((await (await fetch(route)).json()).reviews[0].author, 'Juliana Renomeada');
+});
+
+test('vendedores sem identificador público recebem um ao iniciar, e ele se mantém', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'studio-reviews-'));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const file = join(dir, 'reviews.sqlite');
+  const first = await startApi(t, file);
+  const {cookie, user} = await register(first.base, 'antigo@example.test');
+  const opened = await fetch(first.base + '/account/sell', {
+    method: 'POST', headers: {'Content-Type': 'application/json', cookie},
+    body: JSON.stringify({name: 'Loja Antiga', country: 'BR', city: 'Rio de Janeiro', story: '', handmade: true}),
+  });
+  assert.equal(opened.status, 200);
+  await first.stop();
+  const db = new DatabaseSync(file);
+  t.after(() => db.close());
+  // As if the shop was opened before public handles existed.
+  db.prepare('DELETE FROM studio_profiles WHERE account_id = ?').run(user.id);
+
+  const second = await startApi(t, file);
+  const {handle} = db.prepare('SELECT handle FROM studio_profiles WHERE account_id = ?').get(user.id);
+  assert.match(handle, /^[a-z0-9]{12}$/);
+  assert.equal((await (await fetch(second.base + '/studios/shop-' + user.id)).json()).key, 'shop-' + handle);
+  await second.stop();
+  await startApi(t, file);
+  assert.equal(db.prepare('SELECT handle FROM studio_profiles WHERE account_id = ?').get(user.id).handle, handle);
 });

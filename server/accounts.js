@@ -197,7 +197,8 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
     const {photo: image} = request.body;
     if (invalidPhoto(image)) return response.status(400).json({error: 'invalid_profile'});
     const {id} = request.account;
-    const previous = (await db.one('SELECT photo FROM handmade.account_details WHERE account_id = $1', [id]))?.photo ?? '';
+    const saved = await db.one('SELECT first_name, last_name, photo FROM handmade.account_details WHERE account_id = $1', [id]);
+    const previous = saved?.photo ?? '';
     let photo;
     try {
       photo = await replacePhoto(image, previous);
@@ -205,10 +206,15 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
       if (!error.status) throw error;
       return response.status(error.status).json({error: error.message === 'invalid_photo' ? 'invalid_profile' : error.message});
     }
-    await db.run('INSERT INTO handmade.account_details (account_id, first_name, last_name, phone, address, photo) VALUES ($1, $2, $3, $4, $5, $6) ' +
-      'ON CONFLICT (account_id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, ' +
-      'phone = excluded.phone, address = excluded.address, photo = excluded.photo',
-      [id, firstName, lastName, phone, address, photo]);
+    await db.transaction(async tx => {
+      await tx.run('INSERT INTO handmade.account_details (account_id, first_name, last_name, phone, address, photo) VALUES ($1, $2, $3, $4, $5, $6) ' +
+        'ON CONFLICT (account_id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, ' +
+        'phone = excluded.phone, address = excluded.address, photo = excluded.photo',
+        [id, firstName, lastName, phone, address, photo]);
+      // Reviews published under the profile name follow a rename; ones published under another name keep it.
+      if (saved) await tx.run('UPDATE handmade.studio_reviews SET author = $1 WHERE account_id = $2 AND author = $3',
+        [firstName + ' ' + lastName, id, saved.first_name + ' ' + saved.last_name]);
+    });
     if (photo !== previous) await photos.remove(previous);
     response.json(await session(request.account));
   });
