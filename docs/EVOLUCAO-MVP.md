@@ -72,6 +72,7 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 ## Revisão da página de ateliê
 
 - Fechar e reabrir as avaliações durante o envio preserva a nota e o comentário. O formulário bloqueia outro envio até receber a resposta. Após um erro, o comprador pode corrigir ou reenviar a avaliação. Uma resposta atrasada de outro ateliê não altera o formulário atual.
+- Se o envio termina com as avaliações fechadas e a mesma conta edita a avaliação em outra sessão, a reabertura carrega a versão atual. No Chromium com SQLite isolado, os campos mostraram a nota 5 e o comentário da outra sessão, e um novo salvamento que alterou só o comentário manteve a nota 5 na API. Uma falha exibida com o formulário aberto continua disponível após fechar e reabrir, e o reenvio grava a avaliação.
 
 - Com a avaliação aberta, três falhas consecutivas na atualização do perfil preservam o comentário e a nota selecionada.
 - No Chromium com SQLite isolado, a navegação de volta a outro ateliê durante uma consulta atrasada preservou o título, a avaliação e o formulário do ateliê de destino.
