@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readdirSync, readlinkSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -174,6 +175,26 @@ async function startApi(t, file) {
   return {base: 'http://127.0.0.1:' + server.address().port, stop};
 }
 
+// node:test runs t.after hooks in registration order, so the directory must be removed after
+// everything else: closers run last-in first-out, then no handle may still point into the directory.
+// Open SQLite files make rm fail with EBUSY on Windows; the handle check also catches that on Linux.
+async function tempScope(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'studio-reviews-'));
+  const closers = [];
+  t.after(async () => {
+    try {
+      for (const close of closers.reverse()) await close();
+      if (process.platform === 'linux') {
+        const open = readdirSync('/proc/self/fd').flatMap(fd => { try { return [readlinkSync('/proc/self/fd/' + fd)]; } catch { return []; } });
+        assert.deepEqual(open.filter(path => path.startsWith(dir)), []);
+      }
+    } finally {
+      await rm(dir, {recursive: true, force: true});
+    }
+  });
+  return {dir, after: close => closers.push(close)};
+}
+
 async function register(base, email) {
   const account = await fetch(base + '/account/register', {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({email, password: 'local-test-only'}),
@@ -182,21 +203,20 @@ async function register(base, email) {
 }
 
 test('contas com avaliação anterior ao perfil ganham um perfil de demonstração com o nome informado', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'studio-reviews-'));
-  t.after(() => rm(dir, {recursive: true, force: true}));
-  const file = join(dir, 'reviews.sqlite');
-  const first = await startApi(t, file);
+  const scope = await tempScope(t);
+  const file = join(scope.dir, 'reviews.sqlite');
+  const first = await startApi(scope, file);
   const accounts = [await register(first.base, 'ju@example.test'), await register(first.base, 'marta@example.test')];
   await first.stop();
   const db = new DatabaseSync(file);
-  t.after(() => db.close());
+  scope.after(() => db.close());
   // Reviews saved before profiles existed, under the public name each buyer typed.
   const insert = db.prepare('INSERT INTO studio_reviews (studio, account_id, id, half_stars, author, comment, updated) VALUES (?, ?, ?, ?, ?, ?, ?)');
   insert.run('maker-BR-Trama Carioca', accounts[0].user.id, 'ju-velha', 6, 'Ju Antiga', 'Mais antiga', 1);
   insert.run('maker-BR-Barro de Sol', accounts[0].user.id, 'ju', 8, 'Ju', 'Antiga', 2);
   insert.run('maker-BR-Trama Carioca', accounts[1].user.id, 'marta', 10, 'Marta Souza Lima', 'Ótima', 3);
 
-  const {base} = await startApi(t, file);
+  const {base} = await startApi(scope, file);
   const session = async ({cookie}) => (await (await fetch(base + '/account/session', {headers: {cookie}})).json()).user.profile;
   assert.deepEqual(await session(accounts[0]), {firstName: 'Ju', lastName: '', phone: '', address: '', photo: null});
   assert.deepEqual(await session(accounts[1]), {firstName: 'Marta', lastName: 'Souza Lima', phone: '', address: '', photo: null});
@@ -217,10 +237,9 @@ test('contas com avaliação anterior ao perfil ganham um perfil de demonstraç�
 });
 
 test('vendedores sem identificador público recebem um ao iniciar, e ele se mantém', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'studio-reviews-'));
-  t.after(() => rm(dir, {recursive: true, force: true}));
-  const file = join(dir, 'reviews.sqlite');
-  const first = await startApi(t, file);
+  const scope = await tempScope(t);
+  const file = join(scope.dir, 'reviews.sqlite');
+  const first = await startApi(scope, file);
   const {cookie, user} = await register(first.base, 'antigo@example.test');
   const opened = await fetch(first.base + '/account/sell', {
     method: 'POST', headers: {'Content-Type': 'application/json', cookie},
@@ -229,15 +248,15 @@ test('vendedores sem identificador público recebem um ao iniciar, e ele se mant
   assert.equal(opened.status, 200);
   await first.stop();
   const db = new DatabaseSync(file);
-  t.after(() => db.close());
+  scope.after(() => db.close());
   // As if the shop was opened before public handles existed.
   db.prepare('DELETE FROM studio_profiles WHERE account_id = ?').run(user.id);
 
-  const second = await startApi(t, file);
+  const second = await startApi(scope, file);
   const {handle} = db.prepare('SELECT handle FROM studio_profiles WHERE account_id = ?').get(user.id);
   assert.match(handle, /^[a-z0-9]{12}$/);
   assert.equal((await (await fetch(second.base + '/studios/shop-' + user.id)).json()).key, 'shop-' + handle);
   await second.stop();
-  await startApi(t, file);
+  await startApi(scope, file);
   assert.equal(db.prepare('SELECT handle FROM studio_profiles WHERE account_id = ?').get(user.id).handle, handle);
 });
