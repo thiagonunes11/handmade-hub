@@ -132,7 +132,9 @@ export async function createApi(env = process.env) {
     byHandle: handle => db.one('SELECT account_id, handle, photo FROM handmade.studio_profiles WHERE handle = $1', [handle]),
     byAccount: accountId => db.one('SELECT account_id, handle, photo FROM handmade.studio_profiles WHERE account_id = $1', [accountId]),
   };
-  const unhandled = await db.all('SELECT seller_id AS id FROM handmade.listings UNION SELECT account_id FROM handmade.shops');
+  // Only sellers from before public handles still lack one, so a normal start runs a single query.
+  const unhandled = await db.all('SELECT id FROM (SELECT seller_id AS id FROM handmade.listings UNION SELECT account_id FROM handmade.shops) AS sellers ' +
+    'WHERE NOT EXISTS (SELECT 1 FROM handmade.studio_profiles AS p WHERE p.account_id = sellers.id)');
   for (const {id} of unhandled) await studios.ensure(id);
   const listing = row => {
     const item = {...JSON.parse(row.payload), id: row.id, shopId: row.handle};
