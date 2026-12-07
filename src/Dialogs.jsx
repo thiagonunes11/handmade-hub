@@ -241,6 +241,7 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
   const [story, setStory] = useState(shop?.story ?? '');
   // undefined keeps the saved photo, '' removes it and a data URL replaces it.
   const [photo, setPhoto] = useState();
+  const [processing, setProcessing] = useState(false);
   const shownPhoto = photo === undefined ? shop?.photo : photo;
   const [reviewing, setReviewing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -251,6 +252,7 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
 
   async function submit(event) {
     event.preventDefault();
+    if (processing) return;
     if (!reviewing && !shop) {
       const cleanName = name.trim().replace(/\s+/g, ' ');
       if (cleanName.length < 3 || !countries[selection.country].cities.includes(selection.city)) {
@@ -292,7 +294,7 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
         <label className="check"><input name="handmade" type="checkbox" required />{text('Vou vender peças feitas por mim.')}</label>
       </> : <>
         <PhotoPicker photo={shownPhoto} name={name} disabled={submitting} text={text}
-          onChange={value => { setPhoto(value); setError(''); }} onError={setError} />
+          onChange={value => { setPhoto(value); setError(''); }} onError={setError} onProcessing={setProcessing} />
         <label>{text('Nome da loja')}<input name="name" minLength={3} maxLength={55} value={name} onChange={event => setName(event.target.value)} required /></label>
         <LocationFields selection={selection} onChange={setSelection} text={text} countryName={countryName} selling shop />
         <label>{text('História da loja (opcional)')}<textarea name="story" rows={3} maxLength={480} value={story} onChange={event => setStory(event.target.value)} /></label>
@@ -303,7 +305,7 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
           setError('');
           setReviewing(false);
         }}>{text('Voltar')}</button>}
-        <button className="primary" type="submit" disabled={submitting}>{text(shop ? 'Salvar alterações' : reviewing ? 'Abrir loja' : 'Continuar')}</button>
+        <button className="primary" type="submit" disabled={submitting || processing}>{text(shop ? 'Salvar alterações' : reviewing ? 'Abrir loja' : 'Continuar')}</button>
       </div>
     </form>
   </>;

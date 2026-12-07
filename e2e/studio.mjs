@@ -882,3 +882,40 @@ test('atualizar a lista mantém aberto o rascunho da primeira avaliação e o co
   const current = await (await page.request.get(path)).json();
   assert.equal(current.reviews[0].comment, 'Publicada na sessão B');
 });
+
+test('salvar espera o processamento da foto e usa só a última escolhida', async t => {
+  const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.28'});
+  // Cada decodificação de imagem espera ser liberada pelo teste.
+  await page.addInitScript(() => {
+    const decode = HTMLImageElement.prototype.decode;
+    window.decodes = [];
+    HTMLImageElement.prototype.decode = function () {
+      return new Promise(resolve => window.decodes.push(resolve)).then(() => decode.call(this));
+    };
+  });
+  await createStudio(page.request, 'Ateliê da Foto Lenta');
+  const png = data => ({name: 'foto.png', mimeType: 'image/png', buffer: Buffer.from(data, 'base64')});
+  const first = png('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+  const second = png('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAD0lEQVR4nGNgYPgPRmAKABf2A/1+6zfzAAAAAElFTkSuQmCC');
+  const release = index => page.evaluate(index => window.decodes[index](), index);
+  await page.goto('/?view=account');
+  await page.getByRole('button', {name: 'Editar perfil'}).click();
+  const input = page.locator('.profile-photo input[type=file]');
+  await input.setInputFiles(first);
+  await page.waitForFunction(() => window.decodes.length === 1);
+  await input.setInputFiles(second);
+  await page.waitForFunction(() => window.decodes.length === 2);
+  const save = page.getByRole('button', {name: 'Salvar perfil'});
+  assert(await save.isDisabled());
+  await release(1);
+  const preview = page.locator('.profile-photo img');
+  await preview.waitFor();
+  const latest = await preview.getAttribute('src');
+  await release(0);
+  await page.waitForTimeout(300);
+  assert.equal(await preview.getAttribute('src'), latest);
+  await save.click();
+  await page.getByRole('heading', {name: 'Minha conta'}).waitFor();
+  const {user} = await (await page.request.get('/api/account/session')).json();
+  assert.equal(user.profile.photo, latest);
+});

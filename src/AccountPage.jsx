@@ -9,9 +9,11 @@ function ProfileForm({profile, text, onSave, onCancel}) {
   const [error, setError] = useState('');
   // undefined keeps the saved photo, '' removes it and a data URL replaces it.
   const [photo, setPhoto] = useState();
+  const [processing, setProcessing] = useState(false);
   const shown = photo === undefined ? profile?.photo : photo;
   async function submit(event) {
     event.preventDefault();
+    if (processing) return;
     setBusy(true);
     setError('');
     try {
@@ -28,7 +30,7 @@ function ProfileForm({profile, text, onSave, onCancel}) {
       <h1 id="profile-title" className="profile-title" tabIndex={-1}>{text('Editar perfil')}</h1>
       <p className="meta">{text('Seu nome aparece nas avaliações que você publicar.')}</p>
       <PhotoPicker photo={shown} name={profile ? profile.firstName + ' ' + profile.lastName : ''} disabled={busy} text={text}
-        onChange={value => { setPhoto(value); setError(''); }} onError={setError} />
+        onChange={value => { setPhoto(value); setError(''); }} onError={setError} onProcessing={setProcessing} />
       <div className="row">
         <label>{text('Nome')}<input name="firstName" defaultValue={profile?.firstName} autoComplete="given-name" maxLength={40} required /></label>
         <label>{text('Sobrenome')}<input name="lastName" defaultValue={profile?.lastName} autoComplete="family-name" maxLength={40} required /></label>
@@ -36,7 +38,7 @@ function ProfileForm({profile, text, onSave, onCancel}) {
       <label>{text('Telefone (opcional)')}<input name="phone" type="tel" defaultValue={profile?.phone} autoComplete="tel" maxLength={30} /></label>
       <label>{text('Endereço (opcional)')}<textarea name="address" defaultValue={profile?.address} autoComplete="street-address" maxLength={200} rows={2} /></label>
       {error && <p className="form-error" role="alert">{text(error)}</p>}
-      <button className="primary" type="submit" disabled={busy}>{text('Salvar perfil')}</button>
+      <button className="primary" type="submit" disabled={busy || processing}>{text('Salvar perfil')}</button>
       <button className="secondary" type="button" disabled={busy} onClick={onCancel}>{text('Cancelar')}</button>
     </form>
   );
