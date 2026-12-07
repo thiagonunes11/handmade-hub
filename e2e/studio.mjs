@@ -820,3 +820,39 @@ test('as opções de Minha conta voltam para Minha conta', async t => {
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')});
   assert.match(await page.getByRole('button', {name: 'Remover foto'}).getAttribute('class'), /\bsecondary\b/);
 });
+
+test('erro 500 ao salvar perfil ou loja mantém os dados para tentar de novo', async t => {
+  const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.26'});
+  await createStudio(page.request, 'Ateliê do Erro');
+  const png = {name: 'foto.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')};
+  const failOnce = path => page.route('**/api' + path, route => route.fulfill({status: 500, json: {error: 'server_error'}}), {times: 1});
+  const failure = page.getByRole('alert').getByText('Não foi possível conectar ao servidor. Tente novamente.');
+
+  await page.goto('/?view=account');
+  await page.getByRole('button', {name: 'Editar perfil'}).click();
+  await page.getByLabel('Adicionar foto').setInputFiles(png);
+  await page.getByLabel('Telefone (opcional)').fill('+55 83 98888-0000');
+  await failOnce('/account/profile');
+  await page.getByRole('button', {name: 'Salvar perfil'}).click();
+  await failure.waitFor();
+  assert.equal(await page.getByLabel('Telefone (opcional)').inputValue(), '+55 83 98888-0000');
+  assert.equal(await page.getByRole('button', {name: 'Remover foto'}).count(), 1);
+  await page.getByRole('button', {name: 'Salvar perfil'}).click();
+  await page.getByRole('heading', {name: 'Minha conta'}).waitFor();
+  const {user} = await (await page.request.get('/api/account/session')).json();
+  assert.equal(user.profile.phone, '+55 83 98888-0000');
+  assert.match(user.profile.photo, /^data:image\//);
+
+  await page.getByRole('button', {name: 'Painel do vendedor'}).click();
+  await page.getByRole('button', {name: 'Editar loja'}).click();
+  await page.locator('dialog').getByLabel('Adicionar foto').setInputFiles(png);
+  await failOnce('/account/sell');
+  await page.getByRole('button', {name: 'Salvar alterações'}).click();
+  await page.locator('dialog').getByText('Não foi possível conectar ao servidor. Tente novamente.').waitFor();
+  assert.equal(await page.locator('dialog').getByRole('button', {name: 'Remover foto'}).count(), 1);
+  await page.getByRole('button', {name: 'Salvar alterações'}).click();
+  await page.getByRole('heading', {name: 'Editar loja'}).waitFor({state: 'detached'});
+  const {seller} = await (await page.request.get('/api/account/session')).json();
+  assert.match(seller.shop.photo, /^data:image\//);
+});
