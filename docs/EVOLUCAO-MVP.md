@@ -57,7 +57,7 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 
 - A página do ateliê mostra estados separados para carregamento, erro e vitrine vazia. O botão de nova tentativa atualiza as peças sem recarregar o perfil. O modal de avaliações atualiza os comentários em outra sessão sem perder o rascunho, e o link **Ver ateliê** leva o foco do teclado ao título.
 
-- A vitrine usa o ID do vendedor para anúncios persistidos, inclusive os anteriores à abertura formal da loja. O perfil e as avaliações continuam acessíveis quando todos os anúncios estão pausados. A navegação interna preserva busca, cidade, categoria e filtros ao voltar ao catálogo.
+- Os links de ateliê e a vitrine usam um identificador público aleatório (`shop-<handle>`) em vez do ID da conta, inclusive para anúncios anteriores à abertura formal da loja. Vendedores antigos recebem o identificador ao iniciar a API, e o link antigo com o ID da conta continua abrindo o ateliê e troca o endereço pelo link público. O perfil e as avaliações continuam acessíveis quando todos os anúncios estão pausados. A navegação interna preserva busca, cidade, categoria e filtros ao voltar ao catálogo.
 
 - O link **Ver ateliê** abre uma página compartilhável com o perfil e as peças públicas da loja. Na prévia local com SQLite isolado, foram concluídos seis pedidos de visitante no Chromium, em 1440 e 390 px, em português, inglês e espanhol. Também foram conferidos histórico, recarga, chave inválida, perfil renomeado, separação de loja e artesão demo homônimos, prazo de produção, anúncios pausados, estoque esgotado e bloqueios de compra de peças próprias e legadas.
 
@@ -79,6 +79,8 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 - No Chromium com SQLite isolado, a navegação de volta a outro ateliê durante uma consulta atrasada preservou o título, a avaliação e o formulário do ateliê de destino.
 - Na primeira visita, perfil e peças fazem até duas novas tentativas para falhas temporárias. Se ainda faltar conteúdo, “Tentar novamente” recupera os dados pendentes. O botão também aparece quando o 503 do perfil vem sem corpo nem texto de status. Um perfil inexistente exibe o aviso imediatamente.
 - Anúncios antigos salvos no navegador abrem o ateliê local por um botão. Anúncios do catálogo público continuam oferecendo um link compartilhável.
+- Avaliar exige nome e sobrenome no perfil da conta, e a avaliação aparece com esse nome e a foto do perfil. Cada conta tem uma avaliação por ateliê, editada pelo lápis ao lado dela. O lápis grava sobre a versão mostrada na lista, então editar depois de outra sessão salvar não gera conflito falso. Avaliações publicadas antes do perfil mantêm o nome público escolhido e não mostram a foto. Renomear o perfil atualiza as avaliações publicadas com o nome do perfil.
+- Fotos de perfil e de ateliê ficam no bucket `profile-photos`, com nome aleatório. Uma foto enviada para um perfil ou uma loja que não chega a ser gravada é apagada, e falhas ao apagar fotos ficam no log da API.
 
 ## Referências de produto
 

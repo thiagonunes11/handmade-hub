@@ -743,3 +743,14 @@ test('o lápis edita a versão mostrada depois de outra sessão salvar', async t
   assert.equal((await saved).status(), 200);
   await page.locator('.studio-reviews li').getByText('Editada pelo lápis').waitFor();
 });
+
+test('o link antigo com o id da conta troca o endereço pelo link público', async t => {
+  const page = await openPage(t, 'pt-BR', 1440);
+  const {url, legacyPath} = await createStudio(page.request, 'Ateliê do Link Antigo');
+  await page.goto(legacyPath.replace('/api/studios/', '/?view=studio&studio='));
+  await page.getByRole('heading', {name: 'Ateliê do Link Antigo', exact: true}).waitFor();
+  await page.waitForURL(origin + url);
+  assert(!page.url().includes(legacyPath.slice('/api/studios/shop-'.length)));
+  await page.reload();
+  await page.getByRole('heading', {name: 'Ateliê do Link Antigo', exact: true}).waitFor();
+});
