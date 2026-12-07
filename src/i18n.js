@@ -20,6 +20,8 @@ const translations = {
   "Salvar perfil": ["Save profile", "Guardar perfil"],
   "Perfil salvo.": ["Profile saved.", "Perfil guardado."],
   "Cancelar": ["Cancel", "Cancelar"],
+  "Editar avaliação": ["Edit review", "Editar reseña"],
+  "Você já avaliou este ateliê. Cada conta pode ter só uma avaliação por ateliê, então não é possível criar outra. Para mudar a sua, use o lápis ao lado dela.": ["You already reviewed this studio. Each account can have only one review per studio, so you can't add another. To change yours, use the pencil next to it.", "Ya valoraste este taller. Cada cuenta puede tener solo una reseña por taller, así que no puedes crear otra. Para cambiar la tuya, usa el lápiz junto a ella."],
   "Adicionar foto": ["Add photo", "Añadir foto"],
   "Trocar foto": ["Change photo", "Cambiar foto"],
   "Remover foto": ["Remove photo", "Quitar foto"],

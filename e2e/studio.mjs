@@ -255,6 +255,9 @@ test('link da loja mantém perfil e avaliações após renomear e separa o ateli
   await page.goto(share);
   await page.getByText('Este ateliê ainda não tem peças na vitrine.').waitFor();
   await page.locator('.studio-rating').click();
+  await page.getByText('Você já avaliou este ateliê.', {exact: false}).waitFor();
+  assert.equal(await page.getByLabel('Comentário (opcional)').count(), 0);
+  await page.getByRole('button', {name: 'Editar avaliação'}).click();
   const comment = page.getByLabel('Comentário (opcional)');
   await comment.fill('Rascunho durante a atualização');
   const profilePath = '**/api/studios/shop-' + item.shopId;
@@ -372,6 +375,7 @@ test('resposta atrasada de A preserva o perfil e as avaliações de B', async t 
   await page.locator('.item-open').filter({hasText: 'Vaso Aurora'}).click();
   await page.getByRole('link', {name: 'Ver ateliê'}).click();
   await page.locator('.studio-rating').click();
+  await page.getByRole('button', {name: 'Editar avaliação'}).click();
   const comment = page.getByLabel('Comentário (opcional)');
   await comment.fill('Rascunho exclusivo da Aurora');
   const release = Promise.withResolvers();
@@ -412,6 +416,7 @@ test('resposta atrasada de A preserva o perfil e as avaliações de B', async t 
   await delivered.promise;
   await (await saved).finished();
   assert.equal((await (await page.request.get(writePath)).json()).reviews[0].comment, 'Rascunho exclusivo da Aurora');
+  await page.getByRole('button', {name: 'Editar avaliação'}).click();
   assert.equal(await comment.inputValue(), 'Comentário da Brisa');
   assert.equal(await page.getByText('Comentário da Aurora', {exact: true}).count(), 0);
   await page.keyboard.press('Escape');
@@ -605,6 +610,7 @@ test('envio concluído com o formulário fechado reabre com a avaliação salva 
   assert.equal(updated.reviews[0].comment, 'Editado na outra sessão');
   await badge.click();
   await page.getByRole('listitem').getByText('Editado na outra sessão').waitFor();
+  await page.getByRole('button', {name: 'Editar avaliação'}).click();
   assert.equal(await comment.inputValue(), 'Editado na outra sessão');
   assert(await page.getByRole('radio', {name: '5 / 5', exact: true}).isChecked());
   await comment.fill('Só o comentário mudou');

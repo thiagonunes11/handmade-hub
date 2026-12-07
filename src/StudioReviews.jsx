@@ -3,7 +3,7 @@ import AccountLogin from './AccountLogin.jsx';
 import Avatar from './Avatar.jsx';
 import { requestApi, serverMessage } from './api.js';
 
-function ReviewForm({mine, busy, message, locale, text, onSave}) {
+function ReviewForm({mine, busy, message, locale, text, onSave, onCancel}) {
   const [stars, setStars] = useState(mine?.stars ?? 0);
   function submit(event) {
     event.preventDefault();
@@ -22,6 +22,7 @@ function ReviewForm({mine, busy, message, locale, text, onSave}) {
     </fieldset>
     <label>{text('Comentário (opcional)')}<textarea disabled={busy} name="comment" defaultValue={mine?.comment} maxLength={500} rows={2} /></label>
     <button type="submit" className="primary" disabled={busy}>{text('Salvar avaliação')}</button>
+    {onCancel && <button type="button" className="secondary" disabled={busy} onClick={onCancel}>{text('Cancelar')}</button>}
     {message && <p role="status">{text(message)}</p>}
   </form>;
 }
@@ -35,12 +36,15 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
   const [submission, setSubmission] = useState(null);
   const [open, setOpen] = useState(false);
   const [login, setLogin] = useState(false);
+  // An account has one review per studio: once it exists, the form only opens from the pencil.
+  const [editing, setEditing] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const path = '/studios/' + encodeURIComponent(studioId) + '/reviews';
   const userId = user?.id;
   useEffect(() => {
     setSubmission(null);
+    setEditing(false);
     baseVersion.current = undefined;
     return () => { activeSave.current = null; };
   }, [userId]);
@@ -80,6 +84,7 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
   const rating = (score ?? '—') + (data ? ' (' + data.reviews.length.toLocaleString(locale) + ')' : '');
   const mine = data?.reviews.find(review => review.mine);
   const currentSubmission = submission?.userId === userId ? submission : null;
+  const formOpen = !mine || editing || Boolean(currentSubmission?.draft || currentSubmission?.busy);
   useEffect(() => {
     if (open && data && baseVersion.current === undefined) baseVersion.current = mine?.version ?? null;
   }, [open, data, mine]);
@@ -97,6 +102,7 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
       setResult({data: updated, userId});
       setError('');
       setSubmission({userId, message: 'Avaliação salva.'});
+      setEditing(true);
     } catch (failure) {
       if (activeSave.current !== pending) return;
       if (failure.status === 409 && failure.data?.reviews) {
@@ -122,6 +128,7 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
         if (!currentSubmission?.draft) {
           setResult(null);
           setSubmission(null);
+          setEditing(false);
           baseVersion.current = undefined;
         }
         setOpen(true);
@@ -148,13 +155,22 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
               <strong>{review.author}</strong> <span>★ {review.stars.toLocaleString(locale)} / 5</span>
               {review.comment && <p>{review.comment}</p>}
             </div>
+            {review.mine && !formOpen && <button type="button" className="review-edit plain" aria-label={text('Editar avaliação')}
+              title={text('Editar avaliação')} onClick={() => setEditing(true)}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2"
+                strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+            </button>}
           </li>)}</ul>
           {user && !user.profile ? <>
               <p>{text('Adicione seu nome e sobrenome no perfil para avaliar.')}</p>
               <button className="primary" type="button" onClick={() => { dialog.current.close(); onEditProfile(); }}>{text('Editar perfil')}</button>
             </>
+            : user && !formOpen ? <p className="review-limit" role="note">
+              {text('Você já avaliou este ateliê. Cada conta pode ter só uma avaliação por ateliê, então não é possível criar outra. Para mudar a sua, use o lápis ao lado dela.')}
+            </p>
             : user ? <ReviewForm key={user.id} mine={currentSubmission?.draft ?? mine} busy={currentSubmission?.busy} message={currentSubmission?.message}
-              locale={locale} text={text} onSave={save} />
+              locale={locale} text={text} onSave={save}
+              onCancel={mine && !currentSubmission?.busy ? () => { setEditing(false); setSubmission(null); } : undefined} />
             : <button className="primary" type="button" onClick={() => setLogin(true)}>{text('Entrar para avaliar')}</button>}
         </>}
       </>}
