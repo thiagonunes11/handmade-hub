@@ -189,7 +189,7 @@ export function mountAccounts(app, db, env, sellerDetails, photos) {
     let photo = previous;
     if (image !== undefined) {
       try {
-        photo = image ? await photos.write(id, image) : '';
+        photo = image ? await photos.write(image) : '';
       } catch (error) {
         const status = {image_too_large: 413, invalid_listing: 400, photo_upload_failed: 503}[error.message];
         if (status) return response.status(status).json({error: error.message === 'invalid_listing' ? 'invalid_profile' : error.message});

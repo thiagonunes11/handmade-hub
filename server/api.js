@@ -111,6 +111,8 @@ export async function createApi(env = process.env) {
   }
 
   const images = await openImageStorage(mode, env);
+  // Profile photos live in their own bucket, named by a random id that reveals nothing about the account.
+  const avatars = await openImageStorage(mode, env, {bucket: env.SUPABASE_AVATAR_BUCKET || 'profile-photos', maxBytes: 300_000});
   const db = await openDatabase(mode, env);
   const demoCatalog = openDemoCatalog(db, mode);
   const orders = createOrders(db, demoCatalog);
@@ -156,13 +158,13 @@ export async function createApi(env = process.env) {
   app.use(express.json({limit: '2mb'}));
   // A stored photo is a Storage key on Supabase and the data URL itself on SQLite.
   const photos = {
-    url: stored => stored ? images.resolve({image: stored, imageKey: stored}).image : null,
-    write: async (id, image) => {
-      const photo = await images.write('avatars/' + id + '-' + randomUUID(), image);
+    url: stored => stored ? avatars.resolve({image: stored, imageKey: stored}).image : null,
+    write: async image => {
+      const photo = await avatars.write(randomUUID(), image);
       return photo.imageKey ?? photo.image;
     },
     remove: async stored => {
-      if (stored && !stored.startsWith('data:') && images.remove) await images.remove(stored).catch(() => {});
+      if (stored && !stored.startsWith('data:') && avatars.remove) await avatars.remove(stored).catch(() => {});
     },
   };
   mountAccounts(app, db, env, sellerDetails, photos);

@@ -15,11 +15,11 @@ function prepareUpload(image) {
   return {type, bytes};
 }
 
-export async function openImageStorage(mode, env) {
+export async function openImageStorage(mode, env, {bucket: bucketName, maxBytes = maxImageBytes} = {}) {
   if (mode === 'sqlite') {
     return {write: async (id, image) => ({image}), resolve: item => item};
   }
-  const bucketId = env.SUPABASE_STORAGE_BUCKET || 'listing-photos';
+  const bucketId = bucketName || env.SUPABASE_STORAGE_BUCKET || 'listing-photos';
   const client = createClient(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY, {
     auth: {persistSession: false, autoRefreshToken: false},
   });
@@ -29,7 +29,7 @@ export async function openImageStorage(mode, env) {
     await storage.createBucket(bucketId, {
       public: true,
       allowedMimeTypes: Object.keys(imageExtensions).map(type => 'image/' + type),
-      fileSizeLimit: maxImageBytes,
+      fileSizeLimit: maxBytes,
     });
     bucket = await storage.getBucket(bucketId);
   }
@@ -41,7 +41,7 @@ export async function openImageStorage(mode, env) {
   return {
     async write(id, image) {
       const {type, bytes} = prepareUpload(image);
-      if (bytes.length > maxImageBytes) throw new Error('image_too_large');
+      if (bytes.length > maxBytes) throw new Error('image_too_large');
       const path = id + '.' + imageExtensions[type];
       const {error} = await files.upload(path, bytes, {
         contentType: 'image/' + type,
