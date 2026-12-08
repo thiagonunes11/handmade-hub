@@ -56,6 +56,7 @@ export function serverMessage(error) {
     invalid_review: 'Confira a nota e o comentário.',
     profile_required: 'Adicione seu nome e sobrenome no perfil para avaliar.',
     invalid_profile: 'Confira o nome, o sobrenome e o telefone.',
+    account_changed: 'A conta mudou em outra aba. Confira os dados antes de salvar de novo.',
     review_conflict: 'Sua avaliação foi alterada em outra sessão. Confira a versão atual na lista e salve de novo para substituí-la.',
     invalid_shop: 'Confira o nome e a localização da loja.',
     shop_name_taken: 'Esse nome de loja já está em uso. Escolha outro.',

@@ -54,9 +54,13 @@ export default function App() {
   const [accountReady, setAccountReady] = useState(false);
   const [published, setPublished] = useState(null);
   const [catalogStatus, setCatalogStatus] = useState('loading');
+  // Changes when account data in this tab changes, so older session checks do not overwrite it.
   const accountRevision = useRef(0);
   // Changes when someone signs in or out, so answers meant for the previous session are dropped.
   const sessionRevision = useRef(0);
+  // Numbers session checks, so an older check never overrides a newer one.
+  const sessionQuery = useRef(0);
+  const checkSession = useRef(null);
   const signedInUser = useRef(null);
   const catalogRequest = useRef(null);
   const studioHeading = useRef(null);
@@ -79,8 +83,6 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const locale = demo.language ?? deviceLanguage;
   const text = message => translate(locale, message);
-
-  useEffect(() => { signedInUser.current = account.user?.id ?? null; }, [account.user]);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -123,25 +125,29 @@ export default function App() {
   useEffect(() => {
     const controller = new AbortController();
     async function refresh() {
-      const revision = ++accountRevision.current;
+      const query = ++sessionQuery.current;
+      const sessionAtStart = sessionRevision.current;
+      const dataAtStart = accountRevision.current;
       refreshStock();
       try {
         const session = await requestApi('/account/session', undefined, controller.signal);
-        if (!controller.signal.aborted && revision === accountRevision.current) {
-          // Another tab signed out or switched accounts: drop answers meant for the previous session.
-          if ((session.user?.id ?? null) !== signedInUser.current) sessionRevision.current += 1;
-          setAccount(session);
-        }
+        // Only the latest check counts, and a sign-in or sign-out in this tab after it started is newer.
+        if (controller.signal.aborted || query !== sessionQuery.current || sessionAtStart !== sessionRevision.current) return;
+        // Another tab signed out or switched accounts: that wins over any newer local save.
+        // For the same account, skip the answer if a local save landed after the check started.
+        if ((session.user?.id ?? null) !== signedInUser.current || dataAtStart === accountRevision.current) acceptAccount(session);
       } catch {
         // Keep the current session if the server cannot refresh it.
       } finally {
         if (!controller.signal.aborted) setAccountReady(true);
       }
     }
+    checkSession.current = refresh;
     refresh();
     window.addEventListener('focus', refresh);
     window.addEventListener('online', refresh);
     return () => {
+      checkSession.current = null;
       controller.abort();
       catalogRequest.current?.abort();
       window.removeEventListener('online', refresh);
@@ -345,10 +351,34 @@ export default function App() {
     finishSignIn(session, intent);
   }
 
-  function finishSignIn(session, intent) {
-    sessionRevision.current += 1;
+  // Only a sign-in or sign-out in this tab and the latest session check decide who is signed in.
+  // A new identity drops answers still pending for the previous session.
+  function acceptAccount(session, sessionChanged = false) {
+    const user = session.user?.id ?? null;
+    if (sessionChanged || user !== signedInUser.current) sessionRevision.current += 1;
+    signedInUser.current = user;
     accountRevision.current += 1;
     setAccount(session);
+  }
+
+  // A save answer proves who ran the save, not who is signed in now. If it names another
+  // account, skip it and let a new session check settle the identity. The page notice outlives
+  // the form, which is replaced when the account changes. An answer meant for an earlier session
+  // is skipped too. Either way the form gets an error, so it can be used again.
+  function acceptSaved(session, revision) {
+    const sameSession = revision === sessionRevision.current;
+    if ((session.user?.id ?? null) !== signedInUser.current) {
+      checkSession.current?.();
+      if (sameSession) setNotice('A conta mudou em outra aba. Confira os dados antes de salvar de novo.');
+      throw new Error('account_changed');
+    }
+    if (!sameSession) throw new Error('account_changed');
+    accountRevision.current += 1;
+    setAccount(session);
+  }
+
+  function finishSignIn(session, intent) {
+    acceptAccount(session, true);
     if (intent === 'review') return;
     if (intent === 'seller') {
       if (session.seller) changeRole('seller');
@@ -365,10 +395,7 @@ export default function App() {
   async function saveShop(draft) {
     const editing = Boolean(account.seller?.shop);
     const revision = sessionRevision.current;
-    const session = await requestApi('/account/sell', draft);
-    if (revision !== sessionRevision.current) return;
-    accountRevision.current += 1;
-    setAccount(session);
+    acceptSaved(await requestApi('/account/sell', draft), revision);
     changeRole('seller');
     if (!editing) setView({type: 'shop-opened'});
     else setNotice('Alterações da loja salvas.');
@@ -389,10 +416,7 @@ export default function App() {
 
   async function saveProfile(profile) {
     const revision = sessionRevision.current;
-    const session = await requestApi('/account/profile', profile, undefined, 'PUT');
-    if (revision !== sessionRevision.current) return;
-    accountRevision.current += 1;
-    setAccount(session);
+    acceptSaved(await requestApi('/account/profile', profile, undefined, 'PUT'), revision);
     setEditingProfile(false);
     setNotice('Perfil salvo.');
   }
@@ -401,9 +425,7 @@ export default function App() {
     setEditingProfile(false);
     try {
       const sellerAccount = await requestApi('/account/logout', {});
-      sessionRevision.current += 1;
-      accountRevision.current += 1;
-      setAccount(sellerAccount);
+      acceptAccount(sellerAccount, true);
       if (buyerView === 'account') updateDemo({role: 'buyer'});
       else changeRole('buyer');
     } catch (error) {

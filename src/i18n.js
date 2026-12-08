@@ -75,6 +75,7 @@ const translations = {
   "Ativar perfil de vendedor": ["Enable seller profile", "Activar perfil de vendedor"],
   "Já existe uma conta para esse e-mail.": ["An account already exists with this email.", "Ya existe una cuenta con este correo."],
   "Entre na sua conta para continuar.": ["Sign in to your account to continue.", "Inicia sesión en tu cuenta para continuar."],
+  "A conta mudou em outra aba. Confira os dados antes de salvar de novo.": ["The account changed in another tab. Check the details before saving again.", "La cuenta cambió en otra pestaña. Revisa los datos antes de guardar de nuevo."],
   "Confirme que você vende peças feitas por você.": ["Confirm that you sell pieces you made yourself.", "Confirma que vendes piezas hechas por ti."],
   "O acesso à conta está indisponível. Tente novamente.": ["Sign-in is unavailable. Try again.", "El acceso a la cuenta no está disponible. Inténtalo de nuevo."],
   "Não foi possível salvar a foto. Tente novamente.": ["Could not save the photo. Try again.", "No se pudo guardar la foto. Inténtalo de nuevo."],
