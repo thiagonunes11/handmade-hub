@@ -361,7 +361,7 @@ export default function App() {
     const user = session.user?.id ?? null;
     if (sessionChanged || user !== signedInUser.current) sessionRevision.current += 1;
     if (user !== signedInUser.current) {
-      setView(current => current?.type === 'shop-setup' && current.owner !== user ? null : current);
+      setView(current => current?.owner && current.owner !== user ? null : current);
     }
     signedInUser.current = user;
     accountRevision.current += 1;
@@ -399,16 +399,22 @@ export default function App() {
     }
   }
 
-  async function saveShop(draft) {
-    const editing = Boolean(account.seller?.shop);
-    const revision = sessionRevision.current;
-    const saved = await requestApi('/account/sell', draft, undefined, 'POST', view.owner).catch(error => {
+  async function saveSellerForm(path, draft) {
+    try {
+      return await requestApi(path, draft, undefined, 'POST', view.owner);
+    } catch (error) {
       if (error.message === 'account_changed') {
         setNotice(serverMessage(error));
         checkSession.current?.();
       }
       throw error;
-    });
+    }
+  }
+
+  async function saveShop(draft) {
+    const editing = Boolean(account.seller?.shop);
+    const revision = sessionRevision.current;
+    const saved = await saveSellerForm('/account/sell', draft);
     acceptSaved(saved, revision);
     changeRole('seller');
     if (!editing) setView({type: 'shop-opened'});
@@ -526,8 +532,8 @@ export default function App() {
 
   async function publish(draft) {
     const revision = sessionRevision.current;
-    const item = await requestApi('/listings', draft, undefined, 'POST', account.user?.id);
-    if (revision !== sessionRevision.current) return;
+    const item = await saveSellerForm('/listings', draft);
+    if (revision !== sessionRevision.current) throw new Error('account_changed');
     accountRevision.current += 1;
     refreshStock();
     setPublished(current => [item, ...(current ?? seed).filter(previous => previous.id !== item.id)]);
@@ -596,7 +602,7 @@ export default function App() {
         {isSeller && (
           <SellerDashboard
             items={sellerItems} orders={account.orders} seller={account.seller} locale={locale} text={text}
-            onList={() => setView({type: 'sell'})} onItem={id => setView({type: 'seller-product', id})}
+            onList={() => setView({type: 'sell', owner: account.user.id})} onItem={id => setView({type: 'seller-product', id})}
             onAccount={backToAccount} onComplete={completeOrderItem}
             onEdit={id => setView({type: 'edit-listing', id})} onPause={setListingPaused}
             onSetup={() => openShopSetup(account.user.id)} countryName={countryName}

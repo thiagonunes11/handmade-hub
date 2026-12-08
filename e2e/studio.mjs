@@ -871,6 +871,61 @@ for (const [caseName, pendingSave, ip] of [
   });
 }
 
+for (const [caseName, submitBeforeRefresh, ip] of [
+  ['quando a aba volta ao foco', false, '203.0.113.42'],
+  ['quando a publicação chega antes da consulta de sessão', true, '203.0.113.43'],
+]) {
+  test('Anunciar uma peça protege a loja após a troca de conta ' + caseName, async t => {
+    const context = await browser.newContext({baseURL: origin, locale: 'pt-BR',
+      viewport: {width: submitBeforeRefresh ? 390 : 1440, height: 850}, extraHTTPHeaders: {'X-Forwarded-For': ip}});
+    t.after(() => context.close());
+    context.setDefaultTimeout(8000);
+    const page = await context.newPage();
+    const [bruno, ana] = Array.from({length: 2}, () => ({email: randomUUID() + '@example.test', password: randomUUID()}));
+    let owner;
+    for (const [credentials, name] of [[bruno, 'Bruno'], [ana, 'Ana']]) {
+      const registration = await page.request.post('/api/account/register', {data: credentials});
+      assert.equal(registration.status(), 200);
+      owner = (await registration.json()).user.id;
+      assert.equal((await page.request.post('/api/account/sell', {
+        data: {name: 'Loja de ' + name + ' ' + ip, country: 'BR', city: 'João Pessoa', story: '', handmade: true},
+      })).status(), 200);
+    }
+
+    await page.goto('/?view=account');
+    await page.getByRole('button', {name: 'Painel do vendedor'}).click();
+    await page.getByRole('button', {name: 'Anunciar uma peça'}).click();
+    const dialog = page.locator('dialog[open]');
+    const title = 'Peça preparada pela Ana';
+    await dialog.getByLabel('Título').fill(title);
+    await dialog.getByLabel('Preço em BRL').fill('20');
+    await dialog.getByLabel('Eu fiz esta peça.').check();
+    await dialog.getByLabel('Foto da peça').setInputFiles({
+      name: 'foto.png', mimeType: 'image/png',
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'),
+    });
+    const other = await context.newPage();
+    assert.equal((await other.request.post('/api/account/login', {data: bruno})).status(), 200);
+
+    if (submitBeforeRefresh) {
+      const response = page.waitForResponse(result => result.url().endsWith('/api/listings') && result.request().method() === 'POST');
+      await dialog.getByRole('button', {name: 'Publicar no catálogo de demonstração'}).click();
+      const refused = await response;
+      assert.equal(refused.request().headers()['x-account-id'], owner);
+      assert.equal(refused.status(), 409);
+      assert.deepEqual(await refused.json(), {error: 'account_changed'});
+    } else {
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    }
+
+    await page.locator('.seller-account').getByText(bruno.email).waitFor();
+    await dialog.waitFor({state: 'detached'});
+    const {items} = await (await other.request.get('/api/account/session')).json();
+    assert.equal(items.length, 0);
+    assert.equal(await page.getByText(title, {exact: true}).count(), 0);
+  });
+}
+
 test('o lápis edita a versão mostrada depois de outra sessão salvar', async t => {
   const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.20'});
   const {path} = await createStudio(page.request, 'Ateliê do Lápis');
