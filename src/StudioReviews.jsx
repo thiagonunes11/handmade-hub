@@ -97,7 +97,7 @@ export default function StudioReviews({studioId, maker, user, locale, text, onAu
     setSubmission(pending);
     reviewRevision.current += 1;
     try {
-      const updated = await requestApi(path, {...draft, expected: baseVersion.current}, undefined, 'PUT');
+      const updated = await requestApi(path, {...draft, expected: baseVersion.current}, undefined, 'PUT', userId);
       if (activeSave.current !== pending) return;
       baseVersion.current = updated.reviews.find(review => review.mine)?.version ?? null;
       setResult({data: updated, userId});

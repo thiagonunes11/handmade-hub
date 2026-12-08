@@ -1,7 +1,8 @@
-export async function requestApi(path, body, signal, method = 'POST') {
+// `account` is the account the form was opened for; the API refuses the write if the session changed since.
+export async function requestApi(path, body, signal, method = 'POST', account) {
   const response = await fetch('/api' + path, body === undefined ? {signal} : {
     method,
-    headers: {'Content-Type': 'application/json'},
+    headers: {'Content-Type': 'application/json', ...(account == null ? {} : {'X-Account-Id': String(account)})},
     body: JSON.stringify(body),
     signal,
   });

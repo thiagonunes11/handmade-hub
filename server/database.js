@@ -17,7 +17,7 @@ const schema = [
   'CREATE TABLE IF NOT EXISTS handmade.studio_reviews (' +
     'studio TEXT NOT NULL, account_id TEXT NOT NULL REFERENCES handmade.sellers(id), id TEXT NOT NULL UNIQUE, ' +
     'half_stars INTEGER NOT NULL CHECK (half_stars BETWEEN 1 AND 10), author TEXT NOT NULL, comment TEXT NOT NULL, ' +
-    'updated BIGINT NOT NULL, PRIMARY KEY (studio, account_id))',
+    'updated BIGINT NOT NULL, follows_profile INTEGER, PRIMARY KEY (studio, account_id))',
   'CREATE TABLE IF NOT EXISTS handmade.sessions (token TEXT PRIMARY KEY, seller_id TEXT NOT NULL REFERENCES handmade.sellers(id), expires BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.listings (id TEXT PRIMARY KEY, seller_id TEXT NOT NULL REFERENCES handmade.sellers(id), payload TEXT NOT NULL, created BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.demo_catalog (' +
@@ -39,8 +39,18 @@ function openSqlite(env) {
   const file = resolve(env.HANDMADE_DB_PATH || 'server/data/handmade.sqlite');
   mkdirSync(dirname(file), {recursive: true});
   const connection = new DatabaseSync(file);
-  connection.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000;');
-  connection.exec(localSql(schema));
+  try {
+    connection.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000;');
+    connection.exec(localSql(schema));
+    // Databases from before `follows_profile` get the column; SQLite has no ADD COLUMN IF NOT EXISTS.
+    if (!connection.prepare("SELECT 1 FROM pragma_table_info('studio_reviews') WHERE name = 'follows_profile'").get()) {
+      connection.exec('ALTER TABLE studio_reviews ADD COLUMN follows_profile INTEGER');
+    }
+  } catch (error) {
+    // A start that fails here still releases the file.
+    connection.close();
+    throw error;
+  }
 
   // Keep other requests off this connection until an asynchronous transaction finishes.
   let pending = Promise.resolve();
@@ -149,6 +159,8 @@ async function openPostgres(env) {
         "END $$;",
       );
       await client.run(schema);
+      // Databases from before `follows_profile` get the column.
+      await client.run('ALTER TABLE handmade.studio_reviews ADD COLUMN IF NOT EXISTS follows_profile INTEGER');
     });
   } catch (error) {
     await pool.end();

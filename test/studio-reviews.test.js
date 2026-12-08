@@ -210,11 +210,14 @@ test('contas com avaliação anterior ao perfil ganham um perfil de demonstraç�
   await first.stop();
   const db = new DatabaseSync(file);
   scope.after(() => db.close());
+  // A database from before reviews recorded whether they follow the profile.
+  db.exec('ALTER TABLE studio_reviews DROP COLUMN follows_profile');
   // Reviews saved before profiles existed, under the public name each buyer typed.
   const insert = db.prepare('INSERT INTO studio_reviews (studio, account_id, id, half_stars, author, comment, updated) VALUES (?, ?, ?, ?, ?, ?, ?)');
   insert.run('maker-BR-Trama Carioca', accounts[0].user.id, 'ju-velha', 6, 'Ju Antiga', 'Mais antiga', 1);
   insert.run('maker-BR-Barro de Sol', accounts[0].user.id, 'ju', 8, 'Ju', 'Antiga', 2);
-  insert.run('maker-BR-Trama Carioca', accounts[1].user.id, 'marta', 10, 'Marta Souza Lima', 'Ótima', 3);
+  // The API used to trim only the ends, so a name could keep a double space inside.
+  insert.run('maker-BR-Trama Carioca', accounts[1].user.id, 'marta', 10, 'Marta  Souza Lima', 'Ótima', 3);
 
   const {base} = await startApi(scope, file);
   const session = async ({cookie}) => (await (await fetch(base + '/account/session', {headers: {cookie}})).json()).user.profile;
@@ -222,6 +225,11 @@ test('contas com avaliação anterior ao perfil ganham um perfil de demonstraç�
   assert.deepEqual(await session(accounts[1]), {firstName: 'Marta', lastName: 'Souza Lima', phone: '', address: '', photo: null});
   const route = studio => base + '/studios/' + encodeURIComponent(studio) + '/reviews';
   assert.equal((await (await fetch(route('maker-BR-Barro de Sol'))).json()).reviews[0].author, 'Ju');
+  // A migrated review signed with the profile name follows a rename without being saved again.
+  const marta = 'data:image/png;base64,iVBORw0KGgp=';
+  assert.equal((await saveProfile(base, accounts[1].cookie, {firstName: 'Marta', lastName: 'Lima', photo: marta})).status, 200);
+  const martaReview = (await (await fetch(route('maker-BR-Trama Carioca'))).json()).reviews.find(review => review.id === 'marta');
+  assert.deepEqual([martaReview.author, martaReview.photo], ['Marta Lima', marta]);
 
   const photo = 'data:image/png;base64,iVBORw0KGgo=';
   const edited = await fetch(route('maker-BR-Barro de Sol'), {
@@ -232,8 +240,14 @@ test('contas com avaliação anterior ao perfil ganham um perfil de demonstraç�
   assert.equal((await saveProfile(base, accounts[0].cookie, {firstName: 'Juliana', lastName: 'Lima', photo})).status, 200);
   assert.deepEqual((await (await fetch(route('maker-BR-Barro de Sol'))).json()).reviews.map(review => [review.author, review.photo]),
     [['Juliana Lima', photo]]);
-  const trama = (await (await fetch(route('maker-BR-Trama Carioca'))).json()).reviews;
-  assert.deepEqual(trama.map(review => review.author).sort(), ['Ju Antiga', 'Marta Souza Lima']);
+  const trama = async () => (await (await fetch(route('maker-BR-Trama Carioca'))).json()).reviews;
+  assert.deepEqual((await trama()).map(review => review.author).sort(), ['Ju Antiga', 'Marta Lima']);
+  // The older nickname stays apart from the profile even when the profile takes the same name.
+  assert.equal((await saveProfile(base, accounts[0].cookie, {firstName: 'Ju', lastName: 'Antiga'})).status, 200);
+  assert.deepEqual((await trama()).find(review => review.author === 'Ju Antiga').photo, null);
+  assert.equal((await saveProfile(base, accounts[0].cookie, {firstName: 'Ju', lastName: 'Nova'})).status, 200);
+  assert.deepEqual((await trama()).map(review => review.author).sort(), ['Ju Antiga', 'Marta Lima']);
+  assert.equal((await (await fetch(route('maker-BR-Barro de Sol'))).json()).reviews[0].author, 'Ju Nova');
 });
 
 test('vendedores sem identificador público recebem um ao iniciar, e ele se mantém', async t => {
@@ -259,4 +273,64 @@ test('vendedores sem identificador público recebem um ao iniciar, e ele se mant
   await second.stop();
   await startApi(scope, file);
   assert.equal(db.prepare('SELECT handle FROM studio_profiles WHERE account_id = ?').get(user.id).handle, handle);
+});
+
+test('uma migração que falha ao iniciar a API fecha o banco', async t => {
+  const scope = await tempScope(t);
+  const file = join(scope.dir, 'broken.sqlite');
+  const db = new DatabaseSync(file);
+  // A view in place of the profiles table makes the start-up migration fail when it adds a profile.
+  db.exec('CREATE TABLE sellers (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, salt TEXT NOT NULL, hash TEXT NOT NULL); ' +
+    "CREATE VIEW account_details AS SELECT id AS account_id, '' AS first_name, '' AS last_name, '' AS phone, '' AS address, '' AS photo FROM sellers WHERE 0; " +
+    'CREATE TABLE studio_reviews (studio TEXT NOT NULL, account_id TEXT NOT NULL, id TEXT NOT NULL UNIQUE, half_stars INTEGER NOT NULL, ' +
+    'author TEXT NOT NULL, comment TEXT NOT NULL, updated BIGINT NOT NULL, PRIMARY KEY (studio, account_id)); ' +
+    "INSERT INTO sellers VALUES ('conta', 'conta@example.test', 's', 'h'); " +
+    "INSERT INTO studio_reviews VALUES ('maker-BR-X', 'conta', 'r', 8, 'Ana', '', 1);");
+  db.close();
+  await assert.rejects(createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: file}));
+  // tempScope fails if any handle still points into the directory.
+});
+
+test('se a coluna nova não pode ser criada ao abrir o SQLite, a conexão é fechada', {timeout: 20000}, async t => {
+  const scope = await tempScope(t);
+  const file = join(scope.dir, 'locked.sqlite');
+  const first = await startApi(scope, file);
+  await first.stop();
+  const db = new DatabaseSync(file);
+  scope.after(() => db.close());
+  // An older database without the column, kept locked by another writer past the busy timeout.
+  db.exec('ALTER TABLE studio_reviews DROP COLUMN follows_profile');
+  db.exec('BEGIN IMMEDIATE');
+  scope.after(() => db.exec('ROLLBACK'));
+  await assert.rejects(createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: file}));
+  // tempScope fails if the failed start left a handle into the directory.
+});
+
+// Um formulário aberto como Ana e salvo depois que outra aba entrou como Bruno chega com o cookie do
+// Bruno e o cabeçalho da Ana: a API recusa sem gravar nada na conta do Bruno.
+test('um formulário de outra conta é recusado sem gravar no perfil, na loja ou na avaliação', async t => {
+  const scope = await tempScope(t);
+  const {base} = await startApi(scope, join(scope.dir, 'contas.sqlite'));
+  const ana = await register(base, 'ana@example.test');
+  const bruno = await register(base, 'bruno@example.test');
+  assert.equal((await saveProfile(base, bruno.cookie, {firstName: 'Bruno', lastName: 'Original'})).status, 200);
+  const send = (method, path, body, account) => fetch(base + path, {
+    method, headers: {'Content-Type': 'application/json', cookie: bruno.cookie, 'X-Account-Id': account}, body: JSON.stringify(body),
+  });
+  const writes = [
+    ['PUT', '/account/profile', {firstName: 'Ana', lastName: 'Trocada'}],
+    ['POST', '/account/sell', {name: 'Loja da Ana', country: 'BR', city: 'Rio de Janeiro', story: '', handmade: true}],
+    ['PUT', '/studios/' + encodeURIComponent('maker-BR-Trama Carioca') + '/reviews', {stars: 5, comment: 'Da Ana', expected: null}],
+  ];
+  for (const [method, path, body] of writes) {
+    const refused = await send(method, path, body, ana.user.id);
+    assert.equal(refused.status, 409, path);
+    assert.deepEqual(await refused.json(), {error: 'account_changed'});
+  }
+  const session = await (await fetch(base + '/account/session', {headers: {cookie: bruno.cookie}})).json();
+  assert.deepEqual([session.user.profile.firstName, session.user.profile.lastName], ['Bruno', 'Original']);
+  assert.equal(session.seller, null);
+  assert.deepEqual((await (await fetch(base + writes[2][1])).json()).reviews, []);
+  // O cabeçalho da conta certa grava normalmente.
+  assert.equal((await send(...writes[0], bruno.user.id)).status, 200);
 });

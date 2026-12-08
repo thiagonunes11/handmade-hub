@@ -141,3 +141,17 @@ test('uma avaliação enviada durante a troca de nome do perfil é gravada com o
   assert.equal((await review).status, 200);
   assert.equal((await db.one('SELECT author FROM handmade.studio_reviews')).author, 'Ana Nova');
 });
+
+// Uma avaliação antiga guardou o nome que a pessoa digitou. Se o perfil passar a ter esse mesmo nome,
+// a próxima renomeação não pode arrastar o pseudônimo antigo junto.
+test('renomear o perfil não altera uma avaliação antiga que só coincidia com o nome', async t => {
+  const {send, db} = await start(t, {on: false});
+  assert.equal((await send('PUT', '/account/profile', {firstName: 'Ana', lastName: 'Souza'})).status, 200);
+  const {account_id: account} = await db.one('SELECT account_id FROM handmade.account_details');
+  // Escrita antes deste PR, quando o cliente mandava o nome do autor.
+  await db.run('INSERT INTO handmade.studio_reviews (studio, account_id, id, half_stars, author, comment, updated) ' +
+    "VALUES ('maker-BR-Outro', $1, 'legado-1', 8, 'Ana Lima', 'Antiga.', 1)", [account]);
+  assert.equal((await send('PUT', '/account/profile', {firstName: 'Ana', lastName: 'Lima'})).status, 200);
+  assert.equal((await send('PUT', '/account/profile', {firstName: 'Ana', lastName: 'Costa'})).status, 200);
+  assert.equal((await db.one("SELECT author FROM handmade.studio_reviews WHERE id = 'legado-1'")).author, 'Ana Lima');
+});

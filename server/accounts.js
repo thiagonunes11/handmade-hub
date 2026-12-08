@@ -72,6 +72,16 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
     next();
   });
 
+  // A form saved after another tab switched accounts still names the account it was opened for.
+  // Refuse it instead of writing to the account in the cookie.
+  app.use((request, response, next) => {
+    const expected = request.get('X-Account-Id');
+    if (request.method !== 'GET' && expected !== undefined && expected !== String(request.account?.id ?? '')) {
+      return response.status(409).json({error: 'account_changed'});
+    }
+    next();
+  });
+
   function limitAuthentication(request, response, next) {
     const now = Date.now();
     for (const [address, previous] of attempts) {
@@ -213,9 +223,9 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
         'ON CONFLICT (account_id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, ' +
         'phone = excluded.phone, address = excluded.address, photo = excluded.photo',
         [id, firstName, lastName, phone, address, image === undefined ? current : uploaded]);
-      // Reviews published under the profile name follow a rename; ones published under another name keep it.
-      if (saved) await tx.run('UPDATE handmade.studio_reviews SET author = $1 WHERE account_id = $2 AND author = $3',
-        [firstName + ' ' + lastName, id, [saved.first_name, saved.last_name].filter(Boolean).join(' ')]);
+      // Reviews that follow the profile take the new name; older nicknames keep theirs, even if they match it.
+      if (saved) await tx.run('UPDATE handmade.studio_reviews SET author = $1 WHERE account_id = $2 AND follows_profile = 1',
+        [firstName + ' ' + lastName, id]);
       return current;
     }).catch(async error => {
       // A photo uploaded for a save that fails is removed again, so Storage keeps no orphan.

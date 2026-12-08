@@ -132,6 +132,15 @@ export async function createApi(env = process.env) {
     byHandle: handle => db.one('SELECT account_id, handle, photo FROM handmade.studio_profiles WHERE handle = $1', [handle]),
     byAccount: accountId => db.one('SELECT account_id, handle, photo FROM handmade.studio_profiles WHERE account_id = $1', [accountId]),
   };
+  try {
+    await migrate();
+  } catch (error) {
+    // A start that fails after opening the database still releases it.
+    await db.close();
+    throw error;
+  }
+
+  async function migrate() {
   // Only sellers from before public handles still lack one, so a normal start runs a single query.
   const unhandled = await db.all('SELECT id FROM (SELECT seller_id AS id FROM handmade.listings UNION SELECT account_id FROM handmade.shops) AS sellers ' +
     'WHERE NOT EXISTS (SELECT 1 FROM handmade.studio_profiles AS p WHERE p.account_id = sellers.id)');
@@ -147,6 +156,18 @@ export async function createApi(env = process.env) {
     const [firstName, ...rest] = author.trim().split(/\s+/);
     await db.run('INSERT INTO handmade.account_details (account_id, first_name, last_name) VALUES ($1, $2, $3) ON CONFLICT (account_id) DO NOTHING',
       [accountId, firstName, rest.join(' ')]);
+  }
+  // Reviews from before `follows_profile` are linked to the profile once, when signed with its name at
+  // this point; any other public name stays a separate nickname, even if the profile takes it later.
+  // New reviews are written with the flag set, so this only touches rows still without one.
+  // Names are compared with spaces collapsed, as the profile made from a review splits its name on them.
+  const words = name => (name ?? '').trim().split(/\s+/).filter(Boolean).join(' ');
+  const undecided = await db.all('SELECT r.id, r.author, d.first_name, d.last_name FROM handmade.studio_reviews AS r ' +
+    'LEFT JOIN handmade.account_details AS d ON d.account_id = r.account_id WHERE r.follows_profile IS NULL');
+  for (const row of undecided) {
+    const follows = Boolean(row.first_name) && words(row.author) === words(row.first_name + ' ' + row.last_name);
+    await db.run('UPDATE handmade.studio_reviews SET follows_profile = $1 WHERE id = $2 AND follows_profile IS NULL', [follows ? 1 : 0, row.id]);
+  }
   }
   const listing = row => {
     const item = {...JSON.parse(row.payload), id: row.id, shopId: row.handle};

@@ -395,7 +395,7 @@ export default function App() {
   async function saveShop(draft) {
     const editing = Boolean(account.seller?.shop);
     const revision = sessionRevision.current;
-    acceptSaved(await requestApi('/account/sell', draft), revision);
+    acceptSaved(await requestApi('/account/sell', draft, undefined, 'POST', account.user?.id), revision);
     changeRole('seller');
     if (!editing) setView({type: 'shop-opened'});
     else setNotice('Alterações da loja salvas.');
@@ -416,7 +416,7 @@ export default function App() {
 
   async function saveProfile(profile) {
     const revision = sessionRevision.current;
-    acceptSaved(await requestApi('/account/profile', profile, undefined, 'PUT'), revision);
+    acceptSaved(await requestApi('/account/profile', profile, undefined, 'PUT', account.user?.id), revision);
     setEditingProfile(false);
     setNotice('Perfil salvo.');
   }
@@ -477,7 +477,7 @@ export default function App() {
     try {
       const action = method === 'pickup' ? 'pickup' : 'ship';
       const revision = sessionRevision.current;
-      const {orders} = await requestApi('/seller/order-items/' + id + '/' + action, {});
+      const {orders} = await requestApi('/seller/order-items/' + id + '/' + action, {}, undefined, 'POST', account.user?.id);
       if (revision !== sessionRevision.current) return;
       accountRevision.current += 1;
       setAccount(current => ({...current, orders}));
@@ -488,7 +488,7 @@ export default function App() {
 
   async function editListing(id, changes) {
     const revision = sessionRevision.current;
-    const item = await requestApi('/seller/listings/' + id, changes, undefined, 'PATCH');
+    const item = await requestApi('/seller/listings/' + id, changes, undefined, 'PATCH', account.user?.id);
     if (revision !== sessionRevision.current) return;
     accountRevision.current += 1;
     setAccount(current => ({...current, items: current.items.map(previous => previous.id === item.id ? item : previous)}));
@@ -512,7 +512,7 @@ export default function App() {
 
   async function publish(draft) {
     const revision = sessionRevision.current;
-    const item = await requestApi('/listings', draft);
+    const item = await requestApi('/listings', draft, undefined, 'POST', account.user?.id);
     if (revision !== sessionRevision.current) return;
     accountRevision.current += 1;
     refreshStock();

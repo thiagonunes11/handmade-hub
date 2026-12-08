@@ -786,6 +786,35 @@ test('editar o perfil mostra só o formulário', async t => {
   await page.getByText('perfil@example.test').waitFor();
 });
 
+test('salvar o perfil aberto como Ana depois de entrar como Bruno em outra aba não grava no Bruno', async t => {
+  const context = await browser.newContext({baseURL: origin, locale: 'pt-BR', viewport: {width: 390, height: 850}, extraHTTPHeaders: {'X-Forwarded-For': '203.0.113.39'}});
+  t.after(() => context.close());
+  context.setDefaultTimeout(8000);
+  const page = await context.newPage();
+  const bruno = {email: 'bruno-aba@example.test', password: randomUUID()};
+  assert.equal((await page.request.post('/api/account/register', {data: bruno})).status(), 200);
+  assert.equal((await page.request.put('/api/account/profile', {data: {firstName: 'Bruno', lastName: 'Original'}})).status(), 200);
+  assert.equal((await page.request.post('/api/account/register', {data: {email: 'ana-aba@example.test', password: randomUUID()}})).status(), 200);
+  assert.equal((await page.request.put('/api/account/profile', {data: {firstName: 'Ana', lastName: 'Aba'}})).status(), 200);
+  await page.goto('/?view=account');
+  await page.getByRole('button', {name: 'Editar perfil'}).click();
+  await page.getByLabel('Sobrenome').fill('Editada');
+
+  // A outra aba compartilha o cookie e entra como Bruno.
+  const other = await context.newPage();
+  assert.equal((await other.request.post('/api/account/login', {data: bruno})).status(), 200);
+  await other.goto('/?view=account');
+  await other.getByText(bruno.email).waitFor();
+
+  const saved = page.waitForResponse(response => response.url().endsWith('/api/account/profile') && response.request().method() === 'PUT');
+  await page.getByRole('button', {name: 'Salvar perfil'}).click();
+  assert.equal((await saved).status(), 409);
+  await page.getByRole('alert').getByText('A conta mudou em outra aba. Confira os dados antes de salvar de novo.').waitFor();
+  const {user} = await (await page.request.get('/api/account/session')).json();
+  assert.equal(user.email, bruno.email);
+  assert.deepEqual([user.profile.firstName, user.profile.lastName], ['Bruno', 'Original']);
+});
+
 test('o lápis edita a versão mostrada depois de outra sessão salvar', async t => {
   const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.20'});
   const {path} = await createStudio(page.request, 'Ateliê do Lápis');
@@ -1168,84 +1197,3 @@ for (const [order, staleFirst] of [['a consulta antiga chega antes', true], ['a 
     assert.equal(await page.getByRole('button', {name: 'Sair da conta'}).count() > 0, true);
   });
 }
-
-// Known and pre-existing: the PUT runs with the shared cookie, so the open form is saved on the
-// other account. This test covers only which answer decides the account on screen.
-test('consulta de sessão antiga não restaura a conta depois que um salvamento revela outra conta', {timeout: 30000}, async t => {
-  const context = await browser.newContext({baseURL: origin, locale: 'pt-BR', viewport: {width: 390, height: 850}, extraHTTPHeaders: {'X-Forwarded-For': '203.0.113.37'}});
-  t.after(() => context.close());
-  context.setDefaultTimeout(8000);
-  const page = await context.newPage();
-  const first = randomUUID() + '@example.test';
-  const second = randomUUID() + '@example.test';
-  assert.equal((await page.request.post('/api/account/register', {data: {email: first, password: randomUUID()}})).status(), 200);
-  assert.equal((await page.request.put('/api/account/profile', {data: {firstName: 'Rita', lastName: 'Troca'}})).status(), 200);
-  await page.goto('/?view=account');
-  await page.getByText(first).waitFor();
-  await page.getByRole('button', {name: 'Editar perfil'}).click();
-  const sessions = await holdSessionChecks(page);
-  const stale = await sessions.next();
-  assert.equal(stale.email, first);
-  // Another tab switches to a different account, and this tab saves the profile with the shared cookie.
-  assert.equal((await page.request.post('/api/account/register', {data: {email: second, password: randomUUID()}})).status(), 200);
-  const trace = await traceAccounts(page, first, second);
-  // The save answer names another account: the page checks the session again instead of applying it.
-  const recheck = await sessions.next(() => page.getByRole('button', {name: 'Salvar perfil'}).click());
-  assert.equal(recheck.email, second);
-  await page.getByText('A conta mudou em outra aba.', {exact: false}).first().waitFor();
-  assert.equal(await page.getByText('Perfil salvo.').count(), 0);
-  // While the check is pending, the save alone has not changed the account on screen.
-  await page.getByRole('button', {name: 'Voltar para Minha conta'}).click();
-  await page.getByText(first).waitFor();
-  await recheck.release();
-  await page.getByText(second).waitFor();
-  // The notice survives the switch to the other account.
-  await page.getByText('A conta mudou em outra aba.', {exact: false}).first().waitFor();
-  await stale.release();
-  await page.waitForTimeout(300);
-  const states = await trace();
-  assert.equal(states.slice(states.indexOf('after')).includes('before'), false);
-  assert.equal(await page.getByText(second).count() > 0, true);
-});
-
-test('salvamento que revela outra conta não vence uma saída posterior', {timeout: 30000}, async t => {
-  const context = await browser.newContext({baseURL: origin, locale: 'pt-BR', viewport: {width: 390, height: 850}, extraHTTPHeaders: {'X-Forwarded-For': '203.0.113.38'}});
-  t.after(() => context.close());
-  context.setDefaultTimeout(8000);
-  const page = await context.newPage();
-  const first = randomUUID() + '@example.test';
-  const second = randomUUID() + '@example.test';
-  assert.equal((await page.request.post('/api/account/register', {data: {email: first, password: randomUUID()}})).status(), 200);
-  assert.equal((await page.request.put('/api/account/profile', {data: {firstName: 'Rita', lastName: 'Saída'}})).status(), 200);
-  await page.goto('/?view=account');
-  await page.getByText(first).waitFor();
-  await page.getByRole('button', {name: 'Editar perfil'}).click();
-  // Another tab switches to a different account, and this tab's save runs with that cookie.
-  assert.equal((await page.request.post('/api/account/register', {data: {email: second, password: randomUUID()}})).status(), 200);
-  let deliverSave, saved;
-  const saveHeld = new Promise(resolve => { deliverSave = resolve; });
-  const savedOnServer = new Promise(resolve => { saved = resolve; });
-  await page.route('**/api/account/profile', async route => {
-    const response = await route.fetch();
-    saved((await response.json()).user?.email);
-    await saveHeld;
-    await route.fulfill({response});
-  }, {times: 1});
-  await page.getByRole('button', {name: 'Salvar perfil'}).click();
-  assert.equal(await savedOnServer, second);
-  // The other tab then signs out, and this tab's check reads the signed-out session.
-  assert.equal((await page.request.post('/api/account/logout', {data: {}})).status(), 200);
-  const sessions = await holdSessionChecks(page);
-  const signedOut = await sessions.next();
-  assert.equal(signedOut.email, null);
-  // The save answer arrives first, while that check is still pending, and makes the page check again.
-  const recheck = await sessions.next(async () => deliverSave());
-  assert.equal(recheck.email, null);
-  await recheck.release();
-  await page.getByRole('button', {name: 'Entrar'}).first().waitFor();
-  await signedOut.release();
-  await page.waitForTimeout(300);
-  assert.equal(await page.getByText(first).count(), 0);
-  assert.equal(await page.getByText(second).count(), 0);
-  assert.equal(await page.getByText('Perfil salvo.').count(), 0);
-});

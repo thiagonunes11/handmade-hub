@@ -40,10 +40,10 @@ export function mountReviews(app, db, demoCatalog, shopFor, photos, studios) {
   }
 
   async function listReviews(request) {
-    // `author` is the name the review was published with. Profile renames carry over to reviews published under the
-    // profile name, and the profile photo only shows next to that name, so an older public nickname stays as chosen.
+    // `author` is the name the review was published with. Reviews marked `follows_profile` carry the profile's name
+    // and photo; an older public nickname stays as chosen, without the photo, even if the profile takes that name.
     const rows = await db.all('SELECT r.id, r.author, r.comment, r.half_stars, r.account_id, r.updated, ' +
-      'CASE WHEN r.author = TRIM(d.first_name || \' \' || d.last_name) THEN d.photo END AS photo FROM handmade.studio_reviews AS r ' +
+      'CASE WHEN r.follows_profile = 1 THEN d.photo END AS photo FROM handmade.studio_reviews AS r ' +
       'LEFT JOIN handmade.account_details AS d ON d.account_id = r.account_id ' +
       'WHERE r.studio = $1 ORDER BY r.updated DESC, r.id', [request.studio]);
     return {
@@ -84,9 +84,10 @@ export function mountReviews(app, db, demoCatalog, shopFor, photos, studios) {
         [request.studio, request.account.id]);
       const version = current ? Number(current.updated) : null;
       if (expected !== undefined && expected !== version) return false;
-      await tx.run('INSERT INTO handmade.studio_reviews (studio, account_id, id, half_stars, author, comment, updated) ' +
-        'VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (studio, account_id) DO UPDATE SET ' +
-        'half_stars = excluded.half_stars, author = excluded.author, comment = excluded.comment, updated = excluded.updated',
+      // The review is signed with the profile name, so from now on it follows the profile.
+      await tx.run('INSERT INTO handmade.studio_reviews (studio, account_id, id, half_stars, author, comment, updated, follows_profile) ' +
+        'VALUES ($1,$2,$3,$4,$5,$6,$7,1) ON CONFLICT (studio, account_id) DO UPDATE SET ' +
+        'half_stars = excluded.half_stars, author = excluded.author, comment = excluded.comment, updated = excluded.updated, follows_profile = 1',
         [request.studio, request.account.id, randomUUID(), stars * 2, author, comment.trim(),
           Math.max(Date.now(), (version ?? 0) + 1)]);
       return true;
