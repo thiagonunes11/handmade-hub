@@ -3,7 +3,9 @@ import { categories, countries, formatPrice, studioKey } from './catalog.js';
 import { ProductPhoto } from './Catalog.jsx';
 import { preparePhoto } from './storage.js';
 import AccountLogin from './AccountLogin.jsx';
+import Avatar, { PhotoPicker } from './Avatar.jsx';
 import { serverMessage } from './api.js';
+import { closeOnBackdropClick } from './backdrop.js';
 import { Checkout, FulfillmentFields, ProductPurchase, ProductionTime } from './Commerce.jsx';
 import { amountInCents, fulfillmentFor, fulfillmentLabel, isPickupLocation, remainingStock } from './commerce.js';
 
@@ -238,6 +240,10 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
   }));
   const [name, setName] = useState(shop?.name ?? '');
   const [story, setStory] = useState(shop?.story ?? '');
+  // undefined keeps the saved photo, '' removes it and a data URL replaces it.
+  const [photo, setPhoto] = useState();
+  const [processing, setProcessing] = useState(false);
+  const shownPhoto = photo === undefined ? shop?.photo : photo;
   const [reviewing, setReviewing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -247,6 +253,7 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
 
   async function submit(event) {
     event.preventDefault();
+    if (processing) return;
     if (!reviewing && !shop) {
       const cleanName = name.trim().replace(/\s+/g, ' ');
       if (cleanName.length < 3 || !countries[selection.country].cities.includes(selection.city)) {
@@ -262,7 +269,8 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
     setError('');
     setSubmitting(true);
     try {
-      await onSave({...selection, name, story, handmade: new FormData(event.currentTarget).has('handmade')});
+      await onSave({...selection, name, story, handmade: new FormData(event.currentTarget).has('handmade'),
+        ...(photo !== undefined && {photo})});
     } catch (failure) {
       if (['invalid_shop', 'shop_name_taken'].includes(failure.message)) setReviewing(false);
       setError(serverMessage(failure));
@@ -279,13 +287,15 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
     <form className="form" onSubmit={submit}>
       {reviewing ? <>
         <dl className="shop-review">
-          <div><dt>{text('Nome da loja')}</dt><dd>{name}</dd></div>
+          <div><dt>{text('Nome da loja')}</dt><dd className="shop-review-name"><Avatar photo={shownPhoto} name={name} />{name}</dd></div>
           <div><dt>{text('Localização')}</dt><dd>{selection.city}, {countryName(selection.country)}</dd></div>
           <div><dt>{text('Moeda inicial dos anúncios')}</dt><dd>{countries[selection.country].currency}</dd></div>
           {story.trim() && <div><dt>{text('História do ateliê')}</dt><dd className="studio-story">{story.trim()}</dd></div>}
         </dl>
         <label className="check"><input name="handmade" type="checkbox" required />{text('Vou vender peças feitas por mim.')}</label>
       </> : <>
+        <PhotoPicker photo={shownPhoto} name={name} disabled={submitting} text={text}
+          onChange={value => { setPhoto(value); setError(''); }} onError={setError} onProcessing={setProcessing} />
         <label>{text('Nome da loja')}<input name="name" minLength={3} maxLength={55} value={name} onChange={event => setName(event.target.value)} required /></label>
         <LocationFields selection={selection} onChange={setSelection} text={text} countryName={countryName} selling shop />
         <label>{text('História da loja (opcional)')}<textarea name="story" rows={3} maxLength={480} value={story} onChange={event => setStory(event.target.value)} /></label>
@@ -296,13 +306,13 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
           setError('');
           setReviewing(false);
         }}>{text('Voltar')}</button>}
-        <button className="primary" type="submit" disabled={submitting}>{text(shop ? 'Salvar alterações' : reviewing ? 'Abrir loja' : 'Continuar')}</button>
+        <button className="primary" type="submit" disabled={submitting || processing}>{text(shop ? 'Salvar alterações' : reviewing ? 'Abrir loja' : 'Continuar')}</button>
       </div>
     </form>
   </>;
 }
 
-export default function Dialogs({ showStudioLink, onStudio, view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, onView, onLocation, onPublish, onEdit, onAdd, onOrder, onOrders, onFilters, onAuthenticate, onGoogle, account, onSignOut, onSell, onSaveShop }) {
+export default function Dialogs({ showStudioLink, onStudio, view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, onView, onLocation, onPublish, onEdit, onAdd, onOrder, onOrders, onFilters, onAuthenticate, onGoogle, account, onSignOut, onSell, onSaveShop, onEditProfile }) {
   const dialogRef = useRef(null);
   const close = () => dialogRef.current.close();
   const isOpen = Boolean(view);
@@ -324,9 +334,10 @@ export default function Dialogs({ showStudioLink, onStudio, view, location, item
       {account.user && <p>{account.user.email}</p>}
       <div className="account-actions">
         {!account.user && <button className="primary" onClick={() => onView({type: 'login', intent: 'account'})}>{text('Entrar ou criar conta')}</button>}
+        {account.user && <button type="button" className="secondary" onClick={onEditProfile}>{text('Editar perfil')}</button>}
         <button className="secondary" onClick={() => { onOrders(); close(); }}>{text('Meus pedidos')}</button>
         <button type="button" className="secondary" onClick={onSell}>{text(account.seller ? 'Painel do vendedor' : 'Abrir minha loja')}</button>
-        {account.user && <button className="plain" onClick={onSignOut}>{text('Sair da conta')}</button>}
+        {account.user && <button type="button" className="secondary" onClick={onSignOut}>{text('Sair da conta')}</button>}
       </div>
     </>;
   } else if (view?.type === 'shop-setup') {
@@ -408,7 +419,7 @@ export default function Dialogs({ showStudioLink, onStudio, view, location, item
   }
 
   return (
-    <dialog ref={dialogRef} aria-labelledby="panel-title" onClose={() => onView(null)}>
+    <dialog ref={dialogRef} aria-labelledby="panel-title" onClose={() => onView(null)} onClick={event => closeOnBackdropClick(event, close)}>
       <button className="close" type="button" aria-label={text('Fechar')} onClick={close}>×</button>
       {content}
     </dialog>

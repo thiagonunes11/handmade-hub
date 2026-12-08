@@ -74,13 +74,14 @@ a { color: inherit; }
   background: white;
 }
 .account-page h1 { font-size: clamp(2rem, 5vw, 2.75rem); margin-top: 0; }
+.account-page h2, .account-page h1.profile-title { font-size: 1.35rem; margin-bottom: 0; }
 .account-page .form button { min-height: 44px; }
 .account-email { color: var(--muted); overflow-wrap: anywhere; }
 .account-page-links { display: grid; gap: 9px; margin-block: 18px; }
 .account-page-links button { display: grid; gap: 4px; text-align: left; padding: 13px; }
 .account-page-links button:hover { background: var(--paper); }
 .account-page-links span { color: var(--muted); font-size: .9rem; font-weight: 500; }
-.seller-back { margin: -7px 0 9px; padding-inline: 0; color: var(--blue); font-size: .9rem; font-weight: 800; }
+.back-to-account { margin: -7px 0 9px; padding-inline: 0; color: var(--blue); font-size: .9rem; font-weight: 800; }
 .seller-login-intro { margin: 9px 0 0; color: var(--muted); }
 .location, .plain { background: transparent; border: 0; color: var(--ink); min-height: 44px; padding: 5px 9px; }
 .location {
@@ -242,13 +243,25 @@ dialog p { line-height: 1.45; overflow-wrap: anywhere; }
 .listing-details label { margin-top: 8px; }
 .studio-profile { max-width: 65ch; margin-bottom: 2rem; overflow-wrap: anywhere; }
 .studio-profile h1 { font-size: clamp(2.25rem, 5vw, 4rem); }
-.studio-heading { display: flex; align-items: center; gap: .75rem; }
+.studio-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.shop-review-name { display: flex; align-items: center; gap: 8px; }
 .studio-heading h1 { min-width: 0; }
 .studio-rating { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.studio-rating span, .studio-reviews li > span { color: #82520c; }
+.studio-rating span, .studio-reviews li div > span { color: #82520c; }
 .studio-reviews { list-style: none; padding: 0; }
-.studio-reviews li { padding: .75rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-.studio-reviews li > span { white-space: nowrap; }
+.studio-reviews li { display: flex; gap: 10px; align-items: flex-start; padding: .75rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.studio-reviews li > div { flex: 1; min-width: 0; }
+.review-edit { flex: 0 0 auto; display: inline-grid; place-items: center; width: 44px; height: 44px; margin: -6px -6px 0 0; padding: 0; color: var(--muted); }
+.review-edit:hover { color: var(--ink); }
+.review-limit { margin: .5rem 0 0; padding: 10px 12px; border-radius: 6px; background: var(--paper); border: 1px solid var(--line); }
+.studio-reviews li div > span { white-space: nowrap; }
+.avatar { flex: 0 0 auto; display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; overflow: hidden; background: var(--paper); border: 1px solid var(--line); color: var(--muted); font-size: .8rem; font-weight: 700; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.avatar--large { width: 72px; height: 72px; font-size: 1.3rem; }
+.account-name { display: flex; align-items: center; gap: 10px; }
+.profile-photo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.form .profile-photo label { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.form .profile-photo input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .studio-reviews p { margin: .25rem 0 0; white-space: pre-line; }
 .review-form fieldset { margin: 0; min-width: 0; border: 0; padding: 0; }
 .review-form output { display: block; }
@@ -273,7 +286,7 @@ dialog p { line-height: 1.45; overflow-wrap: anywhere; }
 }
 .seller-heading h1 { font-size: clamp(2.35rem, 5vw, 4.5rem); margin-top: 0; margin-bottom: 10px; }
 .seller-heading p { margin: 0; color: var(--muted); }
-.seller-account { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; font-size: .9rem; }
+.seller-account { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 14px; font-size: .9rem; }
 .seller-account span { overflow-wrap: anywhere; color: var(--muted); }
 .form-error, .form [role="alert"] { color: #8b261b; }
 .seller-heading .primary { min-height: 44px; flex-shrink: 0; }

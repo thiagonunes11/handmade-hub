@@ -35,6 +35,7 @@ npm run preview
 | `SUPABASE_URL` | URL do projeto no Supabase |
 | `SUPABASE_SECRET_KEY` | Chave de servidor `sb_secret_…` ou chave legada `service_role` |
 | `SUPABASE_STORAGE_BUCKET` | Nome do bucket público de fotos. O padrão é `listing-photos` |
+| `SUPABASE_AVATAR_BUCKET` | Nome do bucket público de fotos de perfil, criado automaticamente. O padrão é `profile-photos` |
 
 A conexão do Postgres usa `sslmode=verify-full` por padrão. Para os endereços oficiais do Supabase, a API usa o certificado público incluído em `server/certs/`. O parâmetro `sslrootcert` permite indicar outro certificado, se necessário. A API cria o schema privado `handmade` e o bucket público de fotos, se ainda não existirem. O bucket publica somente as fotos do catálogo. A API autentica o vendedor antes de aceitar um upload, guarda a chave do objeto no Postgres e devolve a URL da foto para o catálogo. Acesse o painel do Supabase para administrar e acompanhar as cotas do projeto.
 

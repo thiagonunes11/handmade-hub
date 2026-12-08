@@ -65,6 +65,9 @@ export const locales = ['pt-BR', 'en', 'es'];
 const demoExchangeRates = {BRL: 5, USD: 1, EUR: 0.9, MXN: 18, CAD: 1.4};
 export const displayCurrencies = ['local', ...Object.keys(demoExchangeRates)];
 
+// Generic sample pictures for demo studios, so the studio photo can be previewed.
+export const demoStudioPhotos = {'maker-BR-Trama Carioca': '/studios/trama-carioca.svg'};
+
 export function studioKey(item) {
   return item.shopId ? 'shop-' + item.shopId : 'maker-' + item.country + '-' + item.maker;
 }

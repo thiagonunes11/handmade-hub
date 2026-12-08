@@ -7,7 +7,8 @@ import SellerDashboard from './SellerDashboard.jsx';
 import { readWithRetry, requestApi, serverMessage } from './api.js';
 import { BuyerOrders, Cart } from './Commerce.jsx';
 import { remainingStock } from './commerce.js';
-import { countries, displayCurrencies, displayPrice, itemCopy, locales, seed, studioKey } from './catalog.js';
+import { countries, demoStudioPhotos, displayCurrencies, displayPrice, itemCopy, locales, seed, studioKey } from './catalog.js';
+import Avatar from './Avatar.jsx';
 import { translate } from './i18n.js';
 import { detectDeviceLanguage, loadDemo, saveDemo } from './storage.js';
 
@@ -49,10 +50,18 @@ export default function App() {
   const demoRef = useRef(demo);
   const [deviceLanguage] = useState(detectDeviceLanguage);
   const [account, setAccount] = useState(emptyAccount);
+  const [editingProfile, setEditingProfile] = useState(false);
   const [accountReady, setAccountReady] = useState(false);
   const [published, setPublished] = useState(null);
   const [catalogStatus, setCatalogStatus] = useState('loading');
+  // Changes when account data in this tab changes, so older session checks do not overwrite it.
   const accountRevision = useRef(0);
+  // Changes when someone signs in or out, so answers meant for the previous session are dropped.
+  const sessionRevision = useRef(0);
+  // Numbers session checks, so an older check never overrides a newer one.
+  const sessionQuery = useRef(0);
+  const checkSession = useRef(null);
+  const signedInUser = useRef(null);
   const catalogRequest = useRef(null);
   const studioHeading = useRef(null);
   const pendingStudioFocus = useRef(false);
@@ -116,21 +125,29 @@ export default function App() {
   useEffect(() => {
     const controller = new AbortController();
     async function refresh() {
-      const revision = ++accountRevision.current;
+      const query = ++sessionQuery.current;
+      const sessionAtStart = sessionRevision.current;
+      const dataAtStart = accountRevision.current;
       refreshStock();
       try {
         const session = await requestApi('/account/session', undefined, controller.signal);
-        if (!controller.signal.aborted && revision === accountRevision.current) setAccount(session);
+        // Only the latest check counts, and a sign-in or sign-out in this tab after it started is newer.
+        if (controller.signal.aborted || query !== sessionQuery.current || sessionAtStart !== sessionRevision.current) return;
+        // Another tab signed out or switched accounts: that wins over any newer local save.
+        // For the same account, skip the answer if a local save landed after the check started.
+        if ((session.user?.id ?? null) !== signedInUser.current || dataAtStart === accountRevision.current) acceptAccount(session);
       } catch {
         // Keep the current session if the server cannot refresh it.
       } finally {
         if (!controller.signal.aborted) setAccountReady(true);
       }
     }
+    checkSession.current = refresh;
     refresh();
     window.addEventListener('focus', refresh);
     window.addEventListener('online', refresh);
     return () => {
+      checkSession.current = null;
       controller.abort();
       catalogRequest.current?.abort();
       window.removeEventListener('online', refresh);
@@ -146,7 +163,15 @@ export default function App() {
     window.addEventListener('online', refreshOnFocus);
     setStudioInfo(previous => ({key, status: 'loading', profile: previous?.key === key ? previous.profile : null}));
     readWithRetry('/studios/' + encodeURIComponent(key), controller.signal).then(profile => {
-      if (!controller.signal.aborted) setStudioInfo({key, status: 'ready', profile});
+      if (controller.signal.aborted) return;
+      if (profile.key && profile.key !== key) {
+        // Older links carry the account id; swap them for the public studio link.
+        const url = new URL(window.location.href);
+        url.searchParams.set('studio', profile.key);
+        window.history.replaceState(window.history.state, '', url);
+        setBuyerSearch(url.search);
+      }
+      setStudioInfo({key: profile.key ?? key, status: 'ready', profile});
     }).catch(error => {
       if (!controller.signal.aborted) setStudioInfo(previous => ({
         key, status: error.status === 404 ? 'missing' : 'failed',
@@ -267,6 +292,7 @@ export default function App() {
   function openAccount(event) {
     if (!isPlainClick(event)) return;
     event.preventDefault();
+    setEditingProfile(false);
     navigateBuyer('account');
     window.scrollTo(0, 0);
   }
@@ -281,6 +307,14 @@ export default function App() {
     setLocalStudio(localKey);
     setBuyerSearch(window.location.search);
     requestAnimationFrame(() => window.scrollTo(0, 0));
+  }
+
+  function backToAccount() {
+    setView(null);
+    if (demoRef.current.role === 'seller') updateDemo({role: 'buyer'});
+    setEditingProfile(false);
+    navigateBuyer('account');
+    window.scrollTo(0, 0);
   }
 
   function changeRole(role) {
@@ -301,9 +335,13 @@ export default function App() {
     setLocation(next);
   }
 
+  function openShopSetup(owner) {
+    setView({type: 'shop-setup', owner});
+  }
+
   function openSelling() {
     if (!account.user) setView({type: 'login', intent: 'seller'});
-    else if (!account.seller) setView({type: 'shop-setup'});
+    else if (!account.seller) openShopSetup(account.user.id);
     else changeRole('seller');
   }
 
@@ -317,13 +355,41 @@ export default function App() {
     finishSignIn(session, intent);
   }
 
-  function finishSignIn(session, intent) {
+  // Only a sign-in or sign-out in this tab and the latest session check decide who is signed in.
+  // A new identity drops answers still pending for the previous session.
+  function acceptAccount(session, sessionChanged = false) {
+    const user = session.user?.id ?? null;
+    if (sessionChanged || user !== signedInUser.current) sessionRevision.current += 1;
+    if (user !== signedInUser.current) {
+      setView(current => current?.owner && current.owner !== user ? null : current);
+    }
+    signedInUser.current = user;
     accountRevision.current += 1;
     setAccount(session);
+  }
+
+  // A save answer proves who ran the save, not who is signed in now. If it names another
+  // account, skip it and let a new session check settle the identity. The page notice outlives
+  // the form, which is replaced when the account changes. An answer meant for an earlier session
+  // is skipped too. Either way the form gets an error, so it can be used again.
+  function acceptSaved(session, revision) {
+    const sameSession = revision === sessionRevision.current;
+    if ((session.user?.id ?? null) !== signedInUser.current) {
+      checkSession.current?.();
+      if (sameSession) setNotice('A conta mudou em outra aba. Confira os dados antes de salvar de novo.');
+      throw new Error('account_changed');
+    }
+    if (!sameSession) throw new Error('account_changed');
+    accountRevision.current += 1;
+    setAccount(session);
+  }
+
+  function finishSignIn(session, intent) {
+    acceptAccount(session, true);
     if (intent === 'review') return;
     if (intent === 'seller') {
       if (session.seller) changeRole('seller');
-      else setView({type: 'shop-setup'});
+      else openShopSetup(session.user.id);
     } else if (intent === 'checkout') {
       setView({type: 'checkout', guest: false});
     } else if (intent === 'orders' || intent === 'account-page') {
@@ -333,11 +399,23 @@ export default function App() {
     }
   }
 
+  async function saveSellerForm(path, draft) {
+    try {
+      return await requestApi(path, draft, undefined, 'POST', view.owner);
+    } catch (error) {
+      if (error.message === 'account_changed') {
+        setNotice(serverMessage(error));
+        checkSession.current?.();
+      }
+      throw error;
+    }
+  }
+
   async function saveShop(draft) {
     const editing = Boolean(account.seller?.shop);
-    const session = await requestApi('/account/sell', draft);
-    accountRevision.current += 1;
-    setAccount(session);
+    const revision = sessionRevision.current;
+    const saved = await saveSellerForm('/account/sell', draft);
+    acceptSaved(saved, revision);
     changeRole('seller');
     if (!editing) setView({type: 'shop-opened'});
     else setNotice('Alterações da loja salvas.');
@@ -348,11 +426,26 @@ export default function App() {
     setView(account.user ? {type: 'checkout', guest: false} : {type: 'checkout-entry'});
   }
 
+  function editProfile() {
+    setView(null);
+    if (demoRef.current.role === 'seller') updateDemo({role: 'buyer'});
+    navigateBuyer('account');
+    setEditingProfile(true);
+    window.scrollTo(0, 0);
+  }
+
+  async function saveProfile(profile) {
+    const revision = sessionRevision.current;
+    acceptSaved(await requestApi('/account/profile', profile, undefined, 'PUT', account.user?.id), revision);
+    setEditingProfile(false);
+    setNotice('Perfil salvo.');
+  }
+
   async function signOut() {
+    setEditingProfile(false);
     try {
       const sellerAccount = await requestApi('/account/logout', {});
-      accountRevision.current += 1;
-      setAccount(sellerAccount);
+      acceptAccount(sellerAccount, true);
       if (buyerView === 'account') updateDemo({role: 'buyer'});
       else changeRole('buyer');
     } catch (error) {
@@ -403,7 +496,9 @@ export default function App() {
   async function completeOrderItem(id, method) {
     try {
       const action = method === 'pickup' ? 'pickup' : 'ship';
-      const {orders} = await requestApi('/seller/order-items/' + id + '/' + action, {});
+      const revision = sessionRevision.current;
+      const {orders} = await requestApi('/seller/order-items/' + id + '/' + action, {}, undefined, 'POST', account.user?.id);
+      if (revision !== sessionRevision.current) return;
       accountRevision.current += 1;
       setAccount(current => ({...current, orders}));
     } catch (error) {
@@ -412,7 +507,9 @@ export default function App() {
   }
 
   async function editListing(id, changes) {
-    const item = await requestApi('/seller/listings/' + id, changes, undefined, 'PATCH');
+    const revision = sessionRevision.current;
+    const item = await requestApi('/seller/listings/' + id, changes, undefined, 'PATCH', account.user?.id);
+    if (revision !== sessionRevision.current) return;
     accountRevision.current += 1;
     setAccount(current => ({...current, items: current.items.map(previous => previous.id === item.id ? item : previous)}));
     refreshStock();
@@ -434,7 +531,9 @@ export default function App() {
   }
 
   async function publish(draft) {
-    const item = await requestApi('/listings', draft);
+    const revision = sessionRevision.current;
+    const item = await saveSellerForm('/listings', draft);
+    if (revision !== sessionRevision.current) throw new Error('account_changed');
     accountRevision.current += 1;
     refreshStock();
     setPublished(current => [item, ...(current ?? seed).filter(previous => previous.id !== item.id)]);
@@ -451,7 +550,12 @@ export default function App() {
       <header className={isSeller ? 'top top--seller' : 'top'}>
         <div className="shell top-inner">
           <div className="top-identity">
-            <a className="brand" href="./"><span className="brand-mark" aria-hidden="true">✳</span> handmade<span>hub</span></a>
+            <a className="brand" href="./" onClick={event => {
+              if (!isPlainClick(event)) return;
+              event.preventDefault();
+              setView(null);
+              showCatalog('explore');
+            }}><span className="brand-mark" aria-hidden="true">✳</span> handmade<span>hub</span></a>
             <nav className="top-tools" aria-label={text('Menu principal')}>
               {!isSeller && buyerTabs.map(tab => (
                 <button key={tab.id} type="button" className="plain buyer-tab" aria-pressed={buyerView === tab.id} onClick={() => showCatalog(tab.id)}>
@@ -498,10 +602,10 @@ export default function App() {
         {isSeller && (
           <SellerDashboard
             items={sellerItems} orders={account.orders} seller={account.seller} locale={locale} text={text}
-            onList={() => setView({type: 'sell'})} onItem={id => setView({type: 'seller-product', id})}
-            onShop={() => changeRole('buyer')} onSignOut={signOut} onComplete={completeOrderItem}
+            onList={() => setView({type: 'sell', owner: account.user.id})} onItem={id => setView({type: 'seller-product', id})}
+            onAccount={backToAccount} onComplete={completeOrderItem}
             onEdit={id => setView({type: 'edit-listing', id})} onPause={setListingPaused}
-            onSetup={() => setView({type: 'shop-setup'})} countryName={countryName}
+            onSetup={() => openShopSetup(account.user.id)} countryName={countryName}
           />
         )}
         {!isSeller && exploring && <section className="hero" aria-labelledby="hero-title">
@@ -524,15 +628,16 @@ export default function App() {
         </section>}
 
         {!isSeller && buyerView === 'account' && (
-          <AccountPage account={account} ready={accountReady} text={text} onAuthenticate={authenticate}
-            onGoogle={authenticateGoogle} onOrders={() => showCatalog('orders')} onSell={openSelling} onSignOut={signOut} />
+          <AccountPage account={account} ready={accountReady} editing={editingProfile} text={text} onAuthenticate={authenticate}
+            onGoogle={authenticateGoogle} onOrders={() => showCatalog('orders')} onSell={openSelling} onSignOut={signOut}
+            onEditProfile={setEditingProfile} onSaveProfile={saveProfile} />
         )}
         {!isSeller && buyerView === 'cart' && (
           <Cart lines={cartLines} locale={locale} text={text} onQuantity={changeQuantity} onCheckout={beginCheckout} />
         )}
         {!isSeller && buyerView === 'orders' && <BuyerOrders
           key={account.user?.id ?? 'guest'} user={account.user} references={demo.orders} locale={locale} text={text}
-          onSignIn={() => setView({type: 'login', intent: 'orders'})}
+          onSignIn={() => setView({type: 'login', intent: 'orders'})} onAccount={backToAccount}
         />}
         {studio && <section className="studio-profile">
           <a href="./" onClick={event => {
@@ -542,9 +647,10 @@ export default function App() {
           }}>{text('Voltar ao catálogo')}</a>
           {profile ? <>
             <div className="studio-heading">
+              <Avatar photo={profile.photo ?? demoStudioPhotos[key]} name={profile.maker} size="large" />
               <h1 ref={studioHeading} tabIndex={-1}>{profile.maker}</h1>
               {(loadedStudio?.profile || publicItem) && <StudioReviews key={key} studioId={key} maker={profile.maker}
-                user={account.user} locale={locale} text={text} onAuthenticate={authenticate} onGoogle={authenticateGoogle} />}
+                user={account.user} locale={locale} text={text} onAuthenticate={authenticate} onGoogle={authenticateGoogle} onEditProfile={editProfile} />}
             </div>
             <p className="meta">{profile.shopCity ?? profile.city} · {countryName(profile.shopCountry ?? profile.country)}</p>
             {profile.story && <><h2>{text('Sobre o ateliê')}</h2><p className="studio-story">{profile.story}</p></>}
@@ -591,7 +697,7 @@ export default function App() {
         onView={setView} onLocation={changeLocation} onPublish={publish} onEdit={editListing} onAdd={addToCart}
         onOrder={placeOrder} onOrders={() => showCatalog('orders')}
         onFilters={setFilters} onAuthenticate={authenticate} onGoogle={authenticateGoogle} account={account}
-        onSignOut={signOut} onSell={openSelling} onSaveShop={saveShop}
+        onSignOut={signOut} onSell={openSelling} onSaveShop={saveShop} onEditProfile={editProfile}
       />
       <div className="toast" role="status" hidden={!notice}>{notice && text(notice)}</div>
     </>

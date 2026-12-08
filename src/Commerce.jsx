@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import BackToAccount from './BackToAccount.jsx';
 import { countries } from './catalog.js';
 import { formatAmount, fulfillmentFor, fulfillmentLabel, pickupInstructionsFor, remainingStock, shippingCents, unitCents } from './commerce.js';
 import { getOrder, requestApi, serverMessage } from './api.js';
@@ -207,7 +208,7 @@ export function Checkout({ lines, locale, text, countryName, onOrder, guest }) {
   );
 }
 
-export function BuyerOrders({ user, references, locale, text, onSignIn }) {
+export function BuyerOrders({ user, references, locale, text, onSignIn, onAccount }) {
   const [history, setHistory] = useState(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -230,6 +231,7 @@ export function BuyerOrders({ user, references, locale, text, onSignIn }) {
 
   return (
     <section className="commerce-page" aria-labelledby="catalogo">
+      <BackToAccount text={text} onClick={onAccount} />
       <h1 id="catalogo">{text('Meus pedidos')}</h1>
       {!user && <div className="account-actions">
         <p>{text('Entre para ver os pedidos salvos na sua conta.')}</p>

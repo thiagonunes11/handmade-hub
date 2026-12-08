@@ -18,7 +18,23 @@ function sessionToken(request) {
   return token && /^[a-f0-9]{64}$/.test(token) ? token : null;
 }
 
-export function mountAccounts(app, db, env, sellerDetails) {
+export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
+  const photoPattern = /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
+  // `photo` in a request: omitted keeps the current one, '' removes it, a data URL replaces it.
+  const invalidPhoto = image => image !== undefined && image !== '' &&
+    (typeof image !== 'string' || image.length > 400_000 || !photoPattern.test(image));
+  // Uploads a replacement photo; returns '' when the request keeps or removes the current one.
+  async function uploadPhoto(image) {
+    if (!image) return '';
+    try {
+      return await photos.write(image);
+    } catch (error) {
+      const status = {image_too_large: 413, invalid_listing: 400, photo_upload_failed: 503}[error.message];
+      if (status) throw Object.assign(new Error(error.message === 'invalid_listing' ? 'invalid_photo' : error.message), {status});
+      throw error;
+    }
+  }
+
   const firebaseKey = env.FIREBASE_API_KEY?.trim();
   const config = {
     apiKey: firebaseKey,
@@ -31,7 +47,14 @@ export function mountAccounts(app, db, env, sellerDetails) {
   const cookieOptions = request => ({httpOnly: true, sameSite: 'strict', path: '/api', secure: request.secure});
 
   async function session(account) {
-    const user = account ? {id: account.id, email: account.email} : null;
+    let user = null;
+    if (account) {
+      const details = await db.one('SELECT first_name, last_name, phone, address, photo FROM handmade.account_details WHERE account_id = $1', [account.id]);
+      user = {id: account.id, email: account.email, profile: details ? {
+        firstName: details.first_name, lastName: details.last_name, phone: details.phone, address: details.address,
+        photo: photos.url(details.photo),
+      } : null};
+    }
     if (!account?.can_sell) return {user, seller: null, items: [], orders: []};
     const {shop, ...details} = await sellerDetails(account);
     return {user, seller: {email: account.email, shop}, ...details};
@@ -45,6 +68,16 @@ export function mountAccounts(app, db, env, sellerDetails) {
         [tokenHash(token), Date.now()],
       );
       if (request.account?.can_sell) request.seller = request.account;
+    }
+    next();
+  });
+
+  // A form saved after another tab switched accounts still names the account it was opened for.
+  // Refuse it instead of writing to the account in the cookie.
+  app.use((request, response, next) => {
+    const expected = request.get('X-Account-Id');
+    if (request.method !== 'GET' && expected !== undefined && expected !== String(request.account?.id ?? '')) {
+      return response.status(409).json({error: 'account_changed'});
     }
     next();
   });
@@ -161,20 +194,74 @@ export function mountAccounts(app, db, env, sellerDetails) {
     response.clearCookie(cookieName, cookieOptions(request)).json(await session(null));
   });
 
+  app.put('/account/profile', async (request, response) => {
+    if (!request.account) return response.status(401).json({error: 'account_login_required'});
+    const clean = value => typeof value === 'string' ? value.normalize('NFC').trim().replace(/\s+/g, ' ') : null;
+    const {firstName, lastName, phone, address} = Object.fromEntries(
+      ['firstName', 'lastName', 'phone', 'address'].map(field => [field, clean(request.body?.[field] ?? '')]));
+    const validName = name => name && name.length <= 40 && /\p{L}/u.test(name);
+    if (!validName(firstName) || !validName(lastName) || phone === null || address === null ||
+        phone.length > 30 || !/^[+\d\s().-]*$/.test(phone) || address.length > 200) {
+      return response.status(400).json({error: 'invalid_profile'});
+    }
+    const {photo: image} = request.body;
+    if (invalidPhoto(image)) return response.status(400).json({error: 'invalid_profile'});
+    const {id} = request.account;
+    let uploaded;
+    try {
+      uploaded = await uploadPhoto(image);
+    } catch (error) {
+      if (!error.status) throw error;
+      return response.status(error.status).json({error: error.message === 'invalid_photo' ? 'invalid_profile' : error.message});
+    }
+    // The current photo is read under the account lock, so a concurrent save can't be undone or orphaned.
+    const previous = await db.transaction(async tx => {
+      await tx.lock(['account:details:' + id]);
+      const saved = await tx.one('SELECT first_name, last_name, photo FROM handmade.account_details WHERE account_id = $1', [id]);
+      const current = saved?.photo ?? '';
+      await tx.run('INSERT INTO handmade.account_details (account_id, first_name, last_name, phone, address, photo) VALUES ($1, $2, $3, $4, $5, $6) ' +
+        'ON CONFLICT (account_id) DO UPDATE SET first_name = excluded.first_name, last_name = excluded.last_name, ' +
+        'phone = excluded.phone, address = excluded.address, photo = excluded.photo',
+        [id, firstName, lastName, phone, address, image === undefined ? current : uploaded]);
+      // Reviews that follow the profile take the new name; older nicknames keep theirs, even if they match it.
+      if (saved) await tx.run('UPDATE handmade.studio_reviews SET author = $1 WHERE account_id = $2 AND follows_profile = 1',
+        [firstName + ' ' + lastName, id]);
+      return current;
+    }).catch(async error => {
+      // A photo uploaded for a save that fails is removed again, so Storage keeps no orphan.
+      if (uploaded) await photos.remove(uploaded);
+      throw error;
+    });
+    if (image !== undefined) await photos.remove(previous);
+    response.json(await session(request.account));
+  });
+
   app.post('/account/sell', async (request, response) => {
     if (!request.account) return response.status(401).json({error: 'account_login_required'});
-    const {name: rawName, country, city, story: rawStory, handmade} = request.body ?? {};
+    const {name: rawName, country, city, story: rawStory, handmade, photo: image} = request.body ?? {};
     const name = typeof rawName === 'string' ? rawName.normalize('NFC').trim().replace(/\s+/g, ' ') : '';
     const story = typeof rawStory === 'string' ? rawStory.trim() : '';
     if (name.length < 3 || name.length > 55 || !/[\p{L}\p{N}]/u.test(name) || story.length > 480 ||
-        typeof country !== 'string' || !Object.hasOwn(countries, country) || !countries[country].cities.includes(city)) {
+        typeof country !== 'string' || !Object.hasOwn(countries, country) || !countries[country].cities.includes(city) ||
+        invalidPhoto(image)) {
       return response.status(400).json({error: 'invalid_shop'});
+    }
+    await studios.ensure(request.account.id);
+    let photo;
+    try {
+      photo = await uploadPhoto(image);
+    } catch (error) {
+      if (!error.status) throw error;
+      return response.status(error.status).json({error: error.message === 'invalid_photo' ? 'invalid_shop' : error.message});
     }
 
     const nameKey = name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
     const {id} = request.account;
+    let previous = '';
     const error = await db.transaction(async tx => {
       await tx.lock(['shop:account:' + id, 'shop:name:' + nameKey]);
+      // Read under the account lock, so only the photo this save actually replaces is removed afterwards.
+      previous = (await tx.one('SELECT photo FROM handmade.studio_profiles WHERE account_id = $1', [id]))?.photo ?? '';
       const existing = await tx.one('SELECT accepted FROM handmade.shops WHERE account_id = $1', [id]);
       if (!existing && handmade !== true) return 'seller_terms_required';
       const nameTaken = await tx.one('SELECT account_id FROM handmade.shops WHERE name_key = $1 AND account_id <> $2', [nameKey, id]);
@@ -186,9 +273,17 @@ export function mountAccounts(app, db, env, sellerDetails) {
         [id, nameKey, name, country, city, story, existing?.accepted ?? Date.now()],
       );
       await tx.run('UPDATE handmade.account_profiles SET can_sell = 1 WHERE account_id = $1', [id]);
+      if (image !== undefined) await tx.run('UPDATE handmade.studio_profiles SET photo = $1 WHERE account_id = $2', [photo, id]);
       return null;
+    }).catch(async failure => {
+      if (photo) await photos.remove(photo);
+      throw failure;
     });
-    if (error) return response.status(error === 'shop_name_taken' ? 409 : 400).json({error});
+    if (error) {
+      if (photo) await photos.remove(photo);
+      return response.status(error === 'shop_name_taken' ? 409 : 400).json({error});
+    }
+    if (image !== undefined) await photos.remove(previous);
     response.json(await session({...request.account, can_sell: 1}));
   });
 }

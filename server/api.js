@@ -1,5 +1,5 @@
 import express from 'express';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mountReviews } from './reviews.js';
 import { mountAccounts } from './accounts.js';
 import { categories, countries } from '../src/catalog.js';
@@ -111,14 +111,66 @@ export async function createApi(env = process.env) {
   }
 
   const images = await openImageStorage(mode, env);
+  // Profile photos live in their own bucket, named by a random id that reveals nothing about the account.
+  const avatars = await openImageStorage(mode, env, {bucket: env.SUPABASE_AVATAR_BUCKET || 'profile-photos', maxBytes: 300_000});
   const db = await openDatabase(mode, env);
   const demoCatalog = openDemoCatalog(db, mode);
   const orders = createOrders(db, demoCatalog);
   const listings = 'SELECT l.id, l.payload, l.seller_id, s.account_id AS shop_id, s.name AS shop_name, s.story AS shop_story, ' +
-    's.city AS shop_city, s.country AS shop_country FROM handmade.listings AS l LEFT JOIN handmade.shops AS s ON s.account_id = l.seller_id';
+    's.city AS shop_city, s.country AS shop_country, p.handle FROM handmade.listings AS l ' +
+    'LEFT JOIN handmade.shops AS s ON s.account_id = l.seller_id LEFT JOIN handmade.studio_profiles AS p ON p.account_id = l.seller_id';
   const shopFor = id => db.one('SELECT name, country, city, story FROM handmade.shops WHERE account_id = $1', [id]);
+  // Every seller gets a random public handle, so studio links and listings never carry the account id.
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const studios = {
+    async ensure(accountId) {
+      const handle = Array.from(randomBytes(12), byte => alphabet[byte % alphabet.length]).join('');
+      await db.run('INSERT INTO handmade.studio_profiles (account_id, handle) VALUES ($1, $2) ON CONFLICT (account_id) DO NOTHING',
+        [accountId, handle]);
+      return db.one('SELECT handle, photo FROM handmade.studio_profiles WHERE account_id = $1', [accountId]);
+    },
+    byHandle: handle => db.one('SELECT account_id, handle, photo FROM handmade.studio_profiles WHERE handle = $1', [handle]),
+    byAccount: accountId => db.one('SELECT account_id, handle, photo FROM handmade.studio_profiles WHERE account_id = $1', [accountId]),
+  };
+  try {
+    await migrate();
+  } catch (error) {
+    // A start that fails after opening the database still releases it.
+    await db.close();
+    throw error;
+  }
+
+  async function migrate() {
+  // Only sellers from before public handles still lack one, so a normal start runs a single query.
+  const unhandled = await db.all('SELECT id FROM (SELECT seller_id AS id FROM handmade.listings UNION SELECT account_id FROM handmade.shops) AS sellers ' +
+    'WHERE NOT EXISTS (SELECT 1 FROM handmade.studio_profiles AS p WHERE p.account_id = sellers.id)');
+  for (const {id} of unhandled) await studios.ensure(id);
+  // Demo data: accounts whose reviews predate profiles get a profile named as their latest review was signed,
+  // so those reviews work like new ones. A single word becomes the first name and the last name stays empty.
+  const unnamed = await db.all('SELECT r.account_id, r.author FROM handmade.studio_reviews AS r WHERE NOT EXISTS ' +
+    '(SELECT 1 FROM handmade.account_details AS d WHERE d.account_id = r.account_id) ORDER BY r.updated DESC');
+  const named = new Set();
+  for (const {account_id: accountId, author} of unnamed) {
+    if (named.has(accountId)) continue;
+    named.add(accountId);
+    const [firstName, ...rest] = author.trim().split(/\s+/);
+    await db.run('INSERT INTO handmade.account_details (account_id, first_name, last_name) VALUES ($1, $2, $3) ON CONFLICT (account_id) DO NOTHING',
+      [accountId, firstName, rest.join(' ')]);
+  }
+  // Reviews from before `follows_profile` are linked to the profile once, when signed with its name at
+  // this point; any other public name stays a separate nickname, even if the profile takes it later.
+  // New reviews are written with the flag set, so this only touches rows still without one.
+  // Names are compared with spaces collapsed, as the profile made from a review splits its name on them.
+  const words = name => (name ?? '').trim().split(/\s+/).filter(Boolean).join(' ');
+  const undecided = await db.all('SELECT r.id, r.author, d.first_name, d.last_name FROM handmade.studio_reviews AS r ' +
+    'LEFT JOIN handmade.account_details AS d ON d.account_id = r.account_id WHERE r.follows_profile IS NULL');
+  for (const row of undecided) {
+    const follows = Boolean(row.first_name) && words(row.author) === words(row.first_name + ' ' + row.last_name);
+    await db.run('UPDATE handmade.studio_reviews SET follows_profile = $1 WHERE id = $2 AND follows_profile IS NULL', [follows ? 1 : 0, row.id]);
+  }
+  }
   const listing = row => {
-    const item = {...JSON.parse(row.payload), id: row.id, shopId: row.seller_id};
+    const item = {...JSON.parse(row.payload), id: row.id, shopId: row.handle};
     if (row.shop_id) {
       item.maker = row.shop_name;
       item.story = row.shop_story;
@@ -129,12 +181,13 @@ export async function createApi(env = process.env) {
   };
 
   async function sellerDetails(seller) {
-    const [rows, sellerOrders, shop] = await Promise.all([
+    const [rows, sellerOrders, shop, studio] = await Promise.all([
       db.all(listings + ' WHERE l.seller_id = $1 ORDER BY l.created DESC', [seller.id]),
       orders.forSeller(seller.id),
       shopFor(seller.id),
+      studios.byAccount(seller.id),
     ]);
-    return {shop: shop ?? null, items: await orders.withAvailability(rows.map(listing)), orders: sellerOrders};
+    return {shop: shop ? {...shop, handle: studio?.handle, photo: photos.url(studio?.photo)} : null, items: await orders.withAvailability(rows.map(listing)), orders: sellerOrders};
   }
 
   const app = express();
@@ -154,7 +207,20 @@ export async function createApi(env = process.env) {
   });
 
   app.use(express.json({limit: '2mb'}));
-  mountAccounts(app, db, env, sellerDetails);
+  // A stored photo is a Storage key on Supabase and the data URL itself on SQLite.
+  const photos = {
+    url: stored => stored ? avatars.resolve({image: stored, imageKey: stored}).image : null,
+    write: async image => {
+      const photo = await avatars.write(randomUUID(), image);
+      return photo.imageKey ?? photo.image;
+    },
+    remove: async stored => {
+      // A failed removal leaves the old file in the bucket; log its random key so it can be cleaned up.
+      if (stored && !stored.startsWith('data:') && avatars.remove) await avatars.remove(stored)
+        .catch(error => console.error('Handmade Hub: falha ao apagar a foto ' + stored + '.', error.message));
+    },
+  };
+  mountAccounts(app, db, env, sellerDetails, photos, studios);
 
   app.get('/listings', async (request, response) => {
     const [rows, examples] = await Promise.all([db.all(listings + ' ORDER BY l.created DESC'), demoCatalog.list()]);
@@ -202,6 +268,7 @@ export async function createApi(env = process.env) {
     const draft = cleanListing(shop ? {...request.body, maker: shop.name, story: shop.story} : (request.body ?? {}));
     if (!draft) return response.status(400).json({error: 'invalid_listing'});
     const {image, ...details} = draft;
+    const {handle} = await studios.ensure(request.seller.id);
     const id = randomUUID();
     let photo;
     try {
@@ -224,10 +291,10 @@ export async function createApi(env = process.env) {
     }
     const availableStock = item.fulfillment.mode === 'ready' ? item.fulfillment.stock : null;
     const shopInfo = shop ? {shopCity: shop.city, shopCountry: shop.country} : {};
-    response.status(201).json(images.resolve({...item, ...shopInfo, shopId: request.seller.id, availableStock}));
+    response.status(201).json(images.resolve({...item, ...shopInfo, shopId: handle, availableStock}));
   });
 
-  mountReviews(app, db, demoCatalog, shopFor);
+  mountReviews(app, db, demoCatalog, shopFor, photos, studios);
   orders.mount(app);
 
   app.use((request, response) => response.status(404).json({error: 'not_found'}));

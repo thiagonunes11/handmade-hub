@@ -58,3 +58,21 @@ export async function preparePhoto(file) {
     URL.revokeObjectURL(url);
   }
 }
+
+// Crops the center square and shrinks it to a small avatar.
+export async function prepareAvatar(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const side = Math.min(image.width, image.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = Math.min(160, side);
+    canvas.getContext('2d').drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side,
+      0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/webp', 0.85);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
