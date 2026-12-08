@@ -335,9 +335,13 @@ export default function App() {
     setLocation(next);
   }
 
+  function openShopSetup(owner) {
+    setView({type: 'shop-setup', owner});
+  }
+
   function openSelling() {
     if (!account.user) setView({type: 'login', intent: 'seller'});
-    else if (!account.seller) setView({type: 'shop-setup'});
+    else if (!account.seller) openShopSetup(account.user.id);
     else changeRole('seller');
   }
 
@@ -356,6 +360,9 @@ export default function App() {
   function acceptAccount(session, sessionChanged = false) {
     const user = session.user?.id ?? null;
     if (sessionChanged || user !== signedInUser.current) sessionRevision.current += 1;
+    if (user !== signedInUser.current) {
+      setView(current => current?.type === 'shop-setup' && current.owner !== user ? null : current);
+    }
     signedInUser.current = user;
     accountRevision.current += 1;
     setAccount(session);
@@ -382,7 +389,7 @@ export default function App() {
     if (intent === 'review') return;
     if (intent === 'seller') {
       if (session.seller) changeRole('seller');
-      else setView({type: 'shop-setup'});
+      else openShopSetup(session.user.id);
     } else if (intent === 'checkout') {
       setView({type: 'checkout', guest: false});
     } else if (intent === 'orders' || intent === 'account-page') {
@@ -395,7 +402,14 @@ export default function App() {
   async function saveShop(draft) {
     const editing = Boolean(account.seller?.shop);
     const revision = sessionRevision.current;
-    acceptSaved(await requestApi('/account/sell', draft, undefined, 'POST', account.user?.id), revision);
+    const saved = await requestApi('/account/sell', draft, undefined, 'POST', view.owner).catch(error => {
+      if (error.message === 'account_changed') {
+        setNotice(serverMessage(error));
+        checkSession.current?.();
+      }
+      throw error;
+    });
+    acceptSaved(saved, revision);
     changeRole('seller');
     if (!editing) setView({type: 'shop-opened'});
     else setNotice('Alterações da loja salvas.');
@@ -585,7 +599,7 @@ export default function App() {
             onList={() => setView({type: 'sell'})} onItem={id => setView({type: 'seller-product', id})}
             onAccount={backToAccount} onComplete={completeOrderItem}
             onEdit={id => setView({type: 'edit-listing', id})} onPause={setListingPaused}
-            onSetup={() => setView({type: 'shop-setup'})} countryName={countryName}
+            onSetup={() => openShopSetup(account.user.id)} countryName={countryName}
           />
         )}
         {!isSeller && exploring && <section className="hero" aria-labelledby="hero-title">

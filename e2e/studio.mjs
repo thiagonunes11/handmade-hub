@@ -815,6 +815,62 @@ test('salvar o perfil aberto como Ana depois de entrar como Bruno em outra aba n
   assert.deepEqual([user.profile.firstName, user.profile.lastName], ['Bruno', 'Original']);
 });
 
+for (const [caseName, pendingSave, ip] of [
+  ['quando a aba volta ao foco', false, '203.0.113.40'],
+  ['quando um envio pendente é recusado', true, '203.0.113.41'],
+]) {
+  test('Editar loja fecha após a troca de conta ' + caseName, {timeout: 15000}, async t => {
+    const context = await browser.newContext({baseURL: origin, locale: 'pt-BR', viewport: {width: 1440, height: 850},
+      extraHTTPHeaders: {'X-Forwarded-For': ip}});
+    t.after(() => context.close());
+    context.setDefaultTimeout(8000);
+    const page = await context.newPage();
+    const credentials = () => ({email: randomUUID() + '@example.test', password: randomUUID()});
+    const bruno = credentials();
+    const ana = credentials();
+    const shopName = 'Loja de Bruno ' + ip;
+    let owner;
+    for (const [account, name] of [[bruno, shopName], [ana, 'Loja de Ana ' + ip]]) {
+      const registration = await page.request.post('/api/account/register', {data: account});
+      assert.equal(registration.status(), 200);
+      owner = (await registration.json()).user.id;
+      const shop = await page.request.post('/api/account/sell', {
+        data: {name, country: 'BR', city: 'João Pessoa', story: '', handmade: true},
+      });
+      assert.equal(shop.status(), 200);
+    }
+
+    await page.goto('/?view=account');
+    await page.getByRole('button', {name: 'Painel do vendedor'}).click();
+    await page.getByRole('button', {name: 'Editar loja'}).click();
+    const dialog = page.locator('dialog[open]');
+    await dialog.getByLabel('Nome da loja').fill('Rascunho da Ana');
+    const sessions = pendingSave ? await holdSessionChecks(page) : null;
+    const other = await page.context().newPage();
+    assert.equal((await other.request.post('/api/account/login', {data: bruno})).status(), 200);
+
+    if (sessions) {
+      const response = page.waitForResponse(result => result.url().endsWith('/api/account/sell') && result.request().method() === 'POST');
+      const refreshed = sessions.next(() => dialog.getByRole('button', {name: 'Salvar alterações'}).click());
+      const refused = await response;
+      assert.equal(refused.status(), 409);
+      assert.deepEqual(await refused.json(), {error: 'account_changed'});
+      assert.equal(refused.request().headers()['x-account-id'], owner);
+      const check = await refreshed;
+      assert.equal(check.email, bruno.email);
+      sessions.stop();
+      await sessions.releaseAll();
+    } else {
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    }
+
+    await page.locator('.seller-account').getByText(bruno.email).waitFor();
+    await dialog.waitFor({state: 'detached'});
+    const {seller} = await (await other.request.get('/api/account/session')).json();
+    assert.equal(seller.shop.name, shopName);
+  });
+}
+
 test('o lápis edita a versão mostrada depois de outra sessão salvar', async t => {
   const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.20'});
   const {path} = await createStudio(page.request, 'Ateliê do Lápis');
