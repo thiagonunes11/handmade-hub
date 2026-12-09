@@ -7,6 +7,7 @@ import { PhotoPicker } from './Avatar.jsx';
 import { serverMessage } from './api.js';
 import { Messages, isMessageableStudio } from './Social.jsx';
 import { closeOnBackdropClick } from './backdrop.js';
+import { NotificationsPanel } from './Notifications.jsx';
 import { Checkout, FulfillmentFields, ProductPurchase, ProductionTime } from './Commerce.jsx';
 import { amountInCents, fulfillmentFor, fulfillmentLabel, isPickupLocation, remainingStock } from './commerce.js';
 
@@ -284,7 +285,7 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
   </>;
 }
 
-export default function Dialogs({ showStudioLink, onStudio, view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, checkoutCurrency, onCurrency, favorites, onFavorite, onShare, onMessages, onView, onLocation, onPublish, onEdit, onAdd, onOrder, onOrders, onFilters, onAuthenticate, onGoogle, account, onSignOut, onSell, onSaveShop, onEditProfile }) {
+export default function Dialogs({ showStudioLink, onStudio, view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, checkoutCurrency, onCurrency, favorites, onFavorite, onShare, onMessages, onView, onLocation, onPublish, onEdit, onAdd, onOrder, onOrders, onFilters, onAuthenticate, onGoogle, account, onSignOut, onSell, onSaveShop, onEditProfile, notifications, available, watchedItems, onWatchedItem }) {
   const dialogRef = useRef(null);
   const close = () => dialogRef.current.close();
   const isOpen = Boolean(view);
@@ -324,6 +325,9 @@ export default function Dialogs({ showStudioLink, onStudio, view, location, item
         {account.user && <button type="button" className="secondary" onClick={onSignOut}>{text('Sair da conta')}</button>}
       </div>
     </>;
+  } else if (view?.type === 'notifications') {
+    content = <NotificationsPanel notifications={notifications} items={watchedItems} available={available} locale={locale} text={text}
+      onProduct={onWatchedItem} />;
   } else if (view?.type === 'shop-setup') {
     content = <ShopSetup location={location} shop={account.seller?.shop} text={text} countryName={countryName} onSave={onSaveShop} />;
   } else if (view?.type === 'shop-opened') {

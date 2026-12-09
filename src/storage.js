@@ -1,6 +1,8 @@
 import { displayCurrencies, locales } from './catalog.js';
+import { sanitizeAccountWatch, sanitizeAt, sanitizeNotifications, sanitizeSeen } from './restock.js';
 
 const key = 'handmade-hub-demo-v1';
+export const storageKey = key;
 
 export function detectDeviceLanguage() {
   const preferences = navigator.languages?.length ? navigator.languages : [navigator.language];
@@ -22,6 +24,10 @@ export function loadDemo() {
         role: saved.role === 'seller' ? 'seller' : 'buyer',
         items: (saved.items ?? []).map(item => ({country: 'BR', ...item, city: item.city || 'João Pessoa'})),
         favorites: saved.favorites ?? [],
+        stockSeen: sanitizeSeen(saved.stockSeen),
+        stockSeenAt: sanitizeAt(saved.stockSeenAt),
+        notifications: sanitizeNotifications(saved.notifications),
+        accountWatch: sanitizeAccountWatch(saved.accountWatch),
         cart: saved.cart ?? [],
         orders: saved.orders ?? [],
       };
@@ -29,7 +35,18 @@ export function loadDemo() {
   } catch {
     // The demo can still run when browser storage is unavailable.
   }
-  return {language: null, currency: 'local', role: 'buyer', items: [], favorites: [], cart: [], orders: []};
+  return {language: null, currency: 'local', role: 'buyer', items: [], favorites: [], stockSeen: {}, stockSeenAt: 0, notifications: [], accountWatch: {}, cart: [], orders: []};
+}
+
+// The saved state is shared by every tab of the browser, so a decision that depends on it starts from a fresh read.
+// Without readable saved data the in-memory state is the only copy.
+export function loadFreshDemo(fallback) {
+  try {
+    if (localStorage.getItem(key) === null) return fallback;
+  } catch {
+    return fallback;
+  }
+  return loadDemo();
 }
 
 export function saveDemo(demo) {
