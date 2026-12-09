@@ -8,11 +8,13 @@ import { readWithRetry, requestApi, serverMessage } from './api.js';
 import { BuyerOrders, Cart } from './Commerce.jsx';
 import { remainingStock } from './commerce.js';
 import { BellIcon } from './Notifications.jsx';
-import { observeRestock, unreadCount } from './restock.js';
+import { observeRestock, unreadCount, watchOf, withWatch } from './restock.js';
 import { countries, demoStudioPhotos, displayCurrencies, displayPrice, itemCopy, locales, seed, studioKey } from './catalog.js';
 import Avatar from './Avatar.jsx';
+import { PasswordResetPage } from './AccountLogin.jsx';
+import { FollowStudio, FollowingFeed, Messages, getSocial, isMessageableStudio } from './Social.jsx';
 import { translate } from './i18n.js';
-import { detectDeviceLanguage, loadDemo, saveDemo, storageKey } from './storage.js';
+import { detectDeviceLanguage, loadDemo, loadFreshDemo, saveDemo, storageKey } from './storage.js';
 
 const buyerTabs = [
   {id: 'explore', label: 'Explorar', icon: '⌕'},
@@ -20,7 +22,7 @@ const buyerTabs = [
   {id: 'cart', label: 'Carrinho', icon: '▱'},
 ];
 
-const buyerPages = new Set(['saved', 'cart', 'orders', 'account', 'studio']);
+const buyerPages = new Set(['saved', 'cart', 'orders', 'account', 'studio', 'following', 'messages']);
 
 const isPlainClick = event => event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
 
@@ -65,12 +67,20 @@ export default function App() {
   const checkSession = useRef(null);
   const signedInUser = useRef(null);
   const catalogRequest = useRef(null);
+  const publishedAt = useRef(0);
   const studioHeading = useRef(null);
   const pendingStudioFocus = useRef(false);
   const [location, setLocation] = useState({country: 'BR', city: ''});
   const [category, setCategory] = useState('Todas');
   const [query, setQuery] = useState('');
   const [buyerSearch, setBuyerSearch] = useState(() => window.location.search);
+  const [reset, setReset] = useState(() => {
+    const query = new URLSearchParams(window.location.search);
+    const localToken = new URLSearchParams(window.location.hash.slice(1)).get('reset-password');
+    if (localToken) return {token: localToken};
+    const firebaseCode = query.get('mode') === 'resetPassword' && query.get('oobCode');
+    return firebaseCode ? {token: firebaseCode, provider: 'firebase'} : null;
+  });
   const [localStudio, setLocalStudio] = useState(() => window.history.state?.localStudio);
   const [profileAttempt, setProfileAttempt] = useState(0);
   const [studioInfo, setStudioInfo] = useState(null);
@@ -79,12 +89,54 @@ export default function App() {
   const buyerView = localStudio ? 'studio' : buyerPages.has(page) ? page : 'explore';
   const studio = buyerView === 'studio';
   const key = studio ? localStudio ?? params.get('studio') : null;
+  const sharedItem = params.get('item');
   const sellerStudio = !localStudio && key?.startsWith('shop-');
   const [filters, setFilters] = useState(defaultFilters);
   const [view, setView] = useState(null);
   const [notice, setNotice] = useState('');
+  const [analytics, setAnalytics] = useState(null);
+  const visitor = useRef(null);
+  const openedSharedItem = useRef(null);
+  const favoriteSync = useRef(new Set());
+  const [accountFavorites, setAccountFavorites] = useState(null);
+  const [favoriteReadAttempt, setFavoriteReadAttempt] = useState(0);
   const locale = demo.language ?? deviceLanguage;
   const text = message => translate(locale, message);
+
+  useEffect(() => {
+    const id = account.user?.id;
+    if (!id) return;
+    const controller = new AbortController();
+    getSocial('/favorites', id, controller.signal)
+      .then(({ids}) => {
+        if (!controller.signal.aborted && signedInUser.current === id) setAccountFavorites({id, ids});
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && signedInUser.current === id) {
+          setNotice('Não foi possível sincronizar os favoritos.');
+        }
+      });
+    return () => controller.abort();
+  }, [account.user?.id, favoriteReadAttempt]);
+
+  useEffect(() => {
+    if (!reset) return;
+    const url = new URL(window.location.href);
+    url.hash = '';
+    for (const key of ['mode', 'oobCode', 'apiKey', 'continueUrl', 'lang']) url.searchParams.delete(key);
+    window.history.replaceState(window.history.state, '', url);
+    setBuyerSearch(url.search);
+  }, [reset]);
+
+  useEffect(() => {
+    const id = account.user?.id;
+    if (!id || !account.seller || demo.role !== 'seller' || buyerView !== 'explore') return;
+    const controller = new AbortController();
+    getSocial('/seller/analytics', id, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setAnalytics({id, data}); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [account.user?.id, account.seller, demo.role, buyerView, published]);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -124,15 +176,14 @@ export default function App() {
     const controller = new AbortController();
     catalogRequest.current = controller;
     const {signal} = controller;
+    const startedAt = Date.now();
     setCatalogStatus(current => current === 'ready' ? current : 'loading');
     try {
       const listings = await readWithRetry('/listings', signal);
       if (!signal.aborted) {
+        publishedAt.current = startedAt;
         setPublished(listings);
         setCatalogStatus('ready');
-        const current = demoRef.current;
-        const watched = observeRestock({seen: current.stockSeen, notifications: current.notifications}, current.favorites, listings);
-        if (watched) updateDemo({stockSeen: watched.seen, notifications: watched.notifications});
       }
     } catch {
       if (!signal.aborted) setCatalogStatus('error');
@@ -209,18 +260,22 @@ export default function App() {
     return saveDemo(next);
   }
 
-  const pending = unreadCount(demo.notifications);
+  // Restock notices belong to whoever is signed in. Nothing is shown until the session check has answered.
+  const watchOwner = account.user?.id ?? null;
+  const watch = accountReady ? watchOf(demo, watchOwner) : {seen: {}, notifications: []};
+  const pending = unreadCount(watch.notifications);
   const showingNotifications = view?.type === 'notifications';
   const unread = showingNotifications ? 0 : pending;
   useEffect(() => {
     // Notices on screen count as read, including ones that arrive while the panel is open.
     if (showingNotifications && pending > 0) {
-      updateDemo({notifications: demoRef.current.notifications.map(notice => ({...notice, read: true}))});
+      const current = watchOf(demoRef.current, watchOwner);
+      updateDemo(withWatch(demoRef.current, watchOwner, {...current, notifications: current.notifications.map(notice => ({...notice, read: true}))}));
     }
-  }, [showingNotifications, pending]);
+  }, [showingNotifications, pending, watchOwner]);
 
   const exploring = buyerView === 'explore';
-  const isSeller = exploring && demo.role === 'seller' && Boolean(account.seller);
+  const isSeller = exploring && !sharedItem && demo.role === 'seller' && Boolean(account.seller);
   const {country, city} = location;
   const localCurrency = countries[country].currency;
   const currency = exploring && demo.currency === 'local' ? localCurrency : demo.currency;
@@ -230,12 +285,43 @@ export default function App() {
   const available = new Set(marketItems.filter(item => remainingStock(item) > 0).map(item => item.id));
   const owned = new Set(account.items.map(item => item.id));
   const items = [...marketItems, ...demo.items.map(item => ({...item, legacy: true}))].map(item => itemCopy(item, locale));
+  const favoriteIds = account.user ? [
+    ...demo.favorites.filter(id => !items.some(item => item.id === id && item.shopId && !item.legacy)),
+    ...(accountFavorites?.id === account.user.id ? accountFavorites.ids : []),
+  ] : demo.favorites;
+  // A signed-in account is watched only once its saved pieces have loaded, so a partial list never ends the watch on a piece.
+  const watching = accountReady && published !== null && (!account.user || accountFavorites?.id === account.user.id);
+  const favoriteKey = favoriteIds.join('\n');
+  useEffect(() => {
+    if (!watching) return;
+    // Other tabs write the same saved state, so decide on a fresh read and save in the same tick, then show what was saved.
+    const current = loadFreshDemo(demoRef.current);
+    const watched = observeRestock(watchOf(current, watchOwner), favoriteIds, published, Date.now(), publishedAt.current);
+    if (!watched) return;
+    demoRef.current = current;
+    updateDemo(withWatch(current, watchOwner, watched));
+  }, [watching, published, watchOwner, favoriteKey]);
+
+  // The bell also lives in the seller panel, whose dialogs list the shop's own pieces. A notice is about a piece
+  // the person saved as a buyer, so "Ver peça" goes back to the buyer side and opens that piece there.
+  function openWatchedItem(id) {
+    if (demoRef.current.role === 'seller') updateDemo({role: 'buyer'});
+    setView({type: 'product', id});
+  }
+
+  function restartWatch(id, owner) {
+    const current = watchOf(demoRef.current, owner);
+    const seen = {...current.seen};
+    delete seen[id];
+    return withWatch(demoRef.current, owner, {...current, seen, at: 0});
+  }
+
   const cartLines = demo.cart.map(line => ({...line, item: items.find(item => item.id === line.id && !item.legacy)}));
   const cartCount = demo.cart.reduce((total, line) => total + line.quantity, 0);
   const needle = normalize(query.trim());
   const visibleItems = items.filter(item => {
     if (studio) return Boolean(item.legacy) === Boolean(localStudio) && studioKey(item) === key;
-    if (buyerView === 'saved') return demo.favorites.includes(item.id);
+    if (buyerView === 'saved') return favoriteIds.includes(item.id);
     if (!exploring || remainingStock(item) === 0) return false;
     return item.country === country &&
       (!city || item.city === city) &&
@@ -291,18 +377,129 @@ export default function App() {
     ?? {country: sellerItems[0]?.country ?? 'BR', city: sellerItems[0]?.city ?? ''};
   const converted = currency !== 'local' && visibleItems.some(item => countries[item.country].currency !== currency);
 
-  function toggleFavorite(id) {
-    const favorites = demo.favorites.includes(id)
-      ? demo.favorites.filter(favorite => favorite !== id)
-      : [...demo.favorites, id];
-    const stockSeen = {...demo.stockSeen};
-    delete stockSeen[id];
-    updateDemo({favorites, stockSeen});
+  useEffect(() => {
+    if (!sharedItem) {
+      openedSharedItem.current = null;
+      return;
+    }
+    if (openedSharedItem.current === sharedItem) return;
+    if ((published ?? seed).some(item => item.id === sharedItem)) {
+      openedSharedItem.current = sharedItem;
+      setView({type: 'product', id: sharedItem});
+    } else if (catalogStatus === 'ready') {
+      setNotice('Peça indisponível');
+    }
+  }, [sharedItem, published, catalogStatus]);
+
+  useEffect(() => {
+    if (!accountReady || view?.type !== 'product' || !published?.some(item => item.id === view.id && item.shopId)) return;
+    if (!visitor.current) {
+      try {
+        visitor.current = localStorage.getItem('handmade-hub-visitor');
+      } catch {}
+      if (!visitor.current) {
+        if (typeof globalThis.crypto?.randomUUID !== 'function') return;
+        visitor.current = globalThis.crypto.randomUUID();
+        try {
+          localStorage.setItem('handmade-hub-visitor', visitor.current);
+        } catch {}
+      }
+    }
+    requestApi('/listings/' + encodeURIComponent(view.id) + '/view', {visitorId: visitor.current}).catch(() => {});
+  }, [accountReady, view?.type, view?.id, published]);
+
+  async function toggleFavorite(id, fromFeed) {
+    if (fromFeed) includeFeedItem(fromFeed);
+    const item = fromFeed ?? items.find(entry => entry.id === id);
+    if (account.user && item?.shopId && !item.legacy) {
+      const accountId = account.user.id;
+      if (accountFavorites?.id !== accountId) {
+        setFavoriteReadAttempt(attempt => attempt + 1);
+        return;
+      }
+      const key = accountId + ':' + id;
+      if (favoriteSync.current.has(key)) return;
+      favoriteSync.current.add(key);
+      const revision = sessionRevision.current;
+      try {
+        const {saved} = await requestApi('/listings/' + encodeURIComponent(id) + '/favorite',
+          {saved: !accountFavorites.ids.includes(id)}, undefined, 'PUT', accountId);
+        if (sessionRevision.current !== revision) return;
+        setAccountFavorites(current => {
+          if (current?.id !== accountId) return current;
+          const remaining = current.ids.filter(favorite => favorite !== id);
+          return {id: accountId, ids: saved ? [...remaining, id] : remaining};
+        });
+        updateDemo(restartWatch(id, accountId));
+      } catch {
+        if (sessionRevision.current === revision) {
+          setNotice('Não foi possível sincronizar os favoritos.');
+        }
+      } finally {
+        favoriteSync.current.delete(key);
+      }
+      return;
+    }
+    const current = demoRef.current.favorites;
+    const saved = !current.includes(id);
+    const favorites = saved ? [...current, id] : current.filter(favorite => favorite !== id);
+    updateDemo({favorites, ...restartWatch(id, account.user?.id ?? null)});
+  }
+
+  function includeFeedItem(item) {
+    setPublished(current => {
+      const catalog = current ?? seed;
+      return catalog.some(entry => entry.id === item.id) ? current : [item, ...catalog];
+    });
+  }
+
+  function setDialog(next) {
+    if (!next && sharedItem) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('item');
+      window.history.replaceState(window.history.state, '', url);
+      setBuyerSearch(url.search);
+    }
+    setView(next);
+  }
+
+  async function shareItem(item) {
+    const url = new URL(window.location.pathname, window.location.origin);
+    url.searchParams.set('item', item.id);
+    try {
+      if (navigator.share) await navigator.share({title: item.title, url: url.href});
+      else {
+        await navigator.clipboard.writeText(url.href);
+        setNotice('Link copiado.');
+      }
+    } catch (error) {
+      if (error.name !== 'AbortError') setView({type: 'share-item', url: url.href});
+    }
+  }
+
+  function openMessages(context) {
+    if (!account.user) {
+      setView({type: 'login', intent: 'messages', context});
+      return;
+    }
+    setView({type: 'messages', context, owner: account.user.id});
+  }
+
+  function visitStudio(studioId) {
+    const url = new URL(window.location.href);
+    url.search = new URLSearchParams({view: 'studio', studio: studioId}).toString();
+    window.history.pushState(null, '', url);
+    setLocalStudio(null);
+    setBuyerSearch(url.search);
+    setView(null);
+    window.scrollTo(0, 0);
   }
 
   function navigateBuyer(next) {
     const url = new URL(window.location.href);
     url.searchParams.delete('studio');
+    url.searchParams.delete('item');
+    if (sharedItem) setView(null);
     if (buyerPages.has(next)) url.searchParams.set('view', next);
     else url.searchParams.delete('view');
     if (localStudio || url.search !== window.location.search) {
@@ -391,6 +588,7 @@ export default function App() {
     const user = session.user?.id ?? null;
     if (sessionChanged || user !== signedInUser.current) sessionRevision.current += 1;
     if (user !== signedInUser.current) {
+      setAccountFavorites(null);
       setView(current => current?.owner && current.owner !== user ? null : current);
     }
     signedInUser.current = user;
@@ -417,15 +615,19 @@ export default function App() {
   function finishSignIn(session, intent) {
     acceptAccount(session, true);
     if (intent === 'review') return;
+    if (intent === 'messages') {
+      setView(view?.context ? {type: 'messages', context: view.context, owner: session.user.id} : null);
+      return;
+    }
     if (intent === 'seller') {
       if (session.seller) changeRole('seller');
       else openShopSetup(session.user.id);
     } else if (intent === 'checkout') {
       setView({type: 'checkout', guest: false});
-    } else if (intent === 'orders' || intent === 'account-page') {
+    } else if (intent === 'orders' || intent === 'following') {
       setView(null);
     } else {
-      setView({type: 'account'});
+      changeRole('buyer');
     }
   }
 
@@ -449,6 +651,15 @@ export default function App() {
     changeRole('seller');
     if (!editing) setView({type: 'shop-opened'});
     else setNotice('Alterações da loja salvas.');
+    refreshStock();
+  }
+
+  async function setVacation(vacation) {
+    const revision = sessionRevision.current;
+    const saved = await requestApi('/seller/vacation', {vacation}, undefined, 'PATCH', account.user.id);
+    if (revision !== sessionRevision.current) return;
+    accountRevision.current += 1;
+    setAccount(current => ({...current, seller: {...current.seller, shop: {...current.seller.shop, vacation: saved.vacation}}}));
     refreshStock();
   }
 
@@ -511,7 +722,7 @@ export default function App() {
     try {
       order = await requestApi('/orders', draft);
     } catch (error) {
-      if (['stock_unavailable', 'checkout_unavailable', 'pickup_unavailable'].includes(error.message)) refreshStock();
+      if (['stock_unavailable', 'checkout_unavailable', 'pickup_unavailable', 'shop_on_vacation'].includes(error.message)) refreshStock();
       throw error;
     }
     const submitted = new Set(draft.items.map(line => line.id));
@@ -571,6 +782,14 @@ export default function App() {
     setNotice('Peça publicada no catálogo de demonstração.');
   }
 
+  if (reset) return <main className="shell collection-main">
+    <PasswordResetPage {...reset} text={text} locale={locale} onDone={session => {
+      if (session) acceptAccount(session, true);
+      setReset(null);
+      backToAccount();
+    }} />
+  </main>;
+
   if (new URLSearchParams(window.location.search).get('view') === 'mobile') {
     return <MobilePreview text={text} />;
   }
@@ -596,12 +815,13 @@ export default function App() {
                 aria-current={buyerView === 'account' ? 'page' : undefined} onClick={openAccount}>
                 <AccountIcon />{text('Minha conta')}
               </a>}
-              {!isSeller && <button type="button" className="plain notification-launch" aria-haspopup="dialog"
+              {!isSeller && <button type="button" className="secondary" onClick={openSelling}>{text('Vender')}</button>}
+              <button type="button" className="plain notification-launch" aria-haspopup="dialog"
                 aria-label={text('Notificações')} aria-describedby={unread ? 'notification-unread' : undefined}
                 onClick={() => setView({type: 'notifications'})}>
                 <BellIcon />{unread > 0 && <span className="notification-count" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
                 {unread > 0 && <span id="notification-unread" className="sr-only">{unread} {text(unread === 1 ? 'não lida' : 'não lidas')}</span>}
-              </button>}
+              </button>
               <select
                 id="language" className="language-select"
                 aria-label={text('Idioma')}
@@ -638,6 +858,8 @@ export default function App() {
         {isSeller && (
           <SellerDashboard
             items={sellerItems} orders={account.orders} seller={account.seller} locale={locale} text={text}
+            wallet={account.wallet} onVacation={setVacation} onMessages={() => showCatalog('messages')}
+            analytics={analytics?.id === account.user?.id ? analytics?.data : null}
             onList={() => setView({type: 'sell', owner: account.user.id})} onItem={id => setView({type: 'seller-product', id})}
             onAccount={backToAccount} onComplete={completeOrderItem}
             onEdit={id => setView({type: 'edit-listing', id})} onPause={setListingPaused}
@@ -666,11 +888,28 @@ export default function App() {
         {!isSeller && buyerView === 'account' && (
           <AccountPage account={account} ready={accountReady} editing={editingProfile} text={text} onAuthenticate={authenticate}
             onGoogle={authenticateGoogle} onOrders={() => showCatalog('orders')} onSell={openSelling} onSignOut={signOut}
+            onMessages={() => showCatalog('messages')} onFollowing={() => showCatalog('following')}
             onEditProfile={setEditingProfile} onSaveProfile={saveProfile} />
         )}
         {!isSeller && buyerView === 'cart' && (
-          <Cart lines={cartLines} locale={locale} text={text} onQuantity={changeQuantity} onCheckout={beginCheckout} />
+          <Cart lines={cartLines} locale={locale} text={text} currency={demo.currency} onQuantity={changeQuantity} onCheckout={beginCheckout} />
         )}
+        {buyerView === 'saved' && <button type="button" className="secondary" onClick={() => showCatalog('following')}>
+          {text('Ateliês que sigo')}
+        </button>}
+        {buyerView === 'following' && <FollowingFeed key={account.user?.id ?? 'guest'} user={account.user} locale={locale} text={text}
+          currency={demo.currency} favorites={favoriteIds} onFavorite={item => toggleFavorite(item.id, item)}
+          onLogin={() => setView({type: 'login', intent: 'following'})} onStudio={visitStudio}
+          onItem={item => {
+            includeFeedItem(item);
+            setView({type: 'product', id: item.id});
+          }} />}
+        {buyerView === 'messages' && <section className="commerce-page" aria-labelledby="messages-page-title">
+          <button type="button" className="plain" onClick={backToAccount}>{text('Voltar para Minha conta')}</button>
+          <h1 id="messages-page-title">{text('Mensagens')}</h1>
+          <Messages key={account.user?.id ?? 'guest'} user={account.user} locale={locale} text={text} heading={false}
+            onLogin={() => openMessages()} onItem={id => setView({type: 'product', id})} />
+        </section>}
         {!isSeller && buyerView === 'orders' && <BuyerOrders
           key={account.user?.id ?? 'guest'} user={account.user} references={demo.orders} locale={locale} text={text}
           onSignIn={() => setView({type: 'login', intent: 'orders'})} onAccount={backToAccount}
@@ -689,6 +928,13 @@ export default function App() {
                 user={account.user} locale={locale} text={text} onAuthenticate={authenticate} onGoogle={authenticateGoogle} onEditProfile={editProfile} />}
             </div>
             <p className="meta">{profile.shopCity ?? profile.city} · {countryName(profile.shopCountry ?? profile.country)}</p>
+            {profile.vacation && <p className="meta" role="status">{text('Esta loja está em modo férias.')}</p>}
+            {!localStudio && profile && <div className="actions">
+              <FollowStudio key={account.user?.id + ':' + key} studioId={key} user={account.user} locale={locale} text={text}
+                onLogin={() => setView({type: 'login', intent: 'following'})} />
+              {isMessageableStudio(key) && <button type="button" className="secondary"
+                onClick={() => openMessages({studioId: key, maker: profile.maker})}>{text('Enviar mensagem')}</button>}
+            </div>}
             {profile.story && <><h2>{text('Sobre o ateliê')}</h2><p className="studio-story">{profile.story}</p></>}
           </> : <h1 ref={studioHeading} tabIndex={-1}>{text(studioMessage)}</h1>}
           {(profileFailed || (!sellerStudio && !profile && itemsFailed)) &&
@@ -705,7 +951,7 @@ export default function App() {
         {!isSeller && (exploring || buyerView === 'saved' ||
           (profile && (localStudio || published))) && <Catalog
           items={visibleItems} locale={locale} text={text} currency={currency} converted={converted}
-          query={query} category={category} buyerView={buyerView} favorites={demo.favorites}
+          query={query} category={category} buyerView={buyerView} favorites={favoriteIds}
           onSearch={setQuery} onCategory={setCategory}
           onItem={id => setView({type: 'product', id})} onFavorite={toggleFavorite}
           filterCount={filterCount} onFilters={() => setView({type: 'filters'})}
@@ -729,12 +975,14 @@ export default function App() {
       <Dialogs showStudioLink={!studio} onStudio={openStudio}
         view={view} location={isSeller ? sellerLocation : location} items={isSeller ? sellerItems : items}
         purchasable={purchasable} owned={owned} cartLines={cartLines}
+        favorites={favoriteIds} onFavorite={toggleFavorite} onShare={shareItem} onMessages={openMessages}
+        checkoutCurrency={demo.currency} onCurrency={changeCurrency}
         locale={locale} text={text} countryName={countryName} filters={filters} currency={currency}
-        onView={setView} onLocation={changeLocation} onPublish={publish} onEdit={editListing} onAdd={addToCart}
+        onView={setDialog} onLocation={changeLocation} onPublish={publish} onEdit={editListing} onAdd={addToCart}
         onOrder={placeOrder} onOrders={() => showCatalog('orders')}
         onFilters={setFilters} onAuthenticate={authenticate} onGoogle={authenticateGoogle} account={account}
         onSignOut={signOut} onSell={openSelling} onSaveShop={saveShop} onEditProfile={editProfile}
-        notifications={demo.notifications} available={available}
+        notifications={watch.notifications} available={available} watchedItems={items} onWatchedItem={openWatchedItem}
       />
       <div className="toast" role="status" hidden={!notice}>{notice && text(notice)}</div>
     </>

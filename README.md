@@ -70,6 +70,14 @@ Adicione `handmade-hub-delta.vercel.app` e `localhost` em **Authentication → C
 
 [Guia de login com Google](https://firebase.google.com/docs/auth/web/google-signin) · [Firebase Authentication com e-mail e senha](https://firebase.google.com/docs/auth/web/password-auth) · [API REST do Firebase Authentication](https://firebase.google.com/docs/reference/rest/auth)
 
+### Recuperação de senha
+
+Quem entrou com uma senha pode usar **Esqueci minha senha** na tela de entrar. Para contas com senha local, configure `HANDMADE_PUBLIC_URL` com a URL HTTPS do app, `RESEND_API_KEY` com uma chave de envio e `HANDMADE_RESET_FROM` com um remetente de um domínio verificado no Resend. Na Vercel, defina esses valores no ambiente **Production**. O link dessas contas expira em 30 minutos e a redefinição encerra as sessões anteriores da conta.
+
+Para contas Firebase, em um projeto dedicado ao Handmade Hub, abra **Authentication → Templates → Password reset**, selecione **Customize action URL** e aponte para a URL HTTPS do app. O Firebase usa essa URL em todos os modelos do projeto. O Firebase envia o e-mail e valida o código. A conclusão pelo app também encerra as sessões do Handmade Hub. Quem usa uma conta Google pode voltar à tela de entrada e escolher **Continuar com Google**.
+
+[Envio de e-mail pelo Resend](https://resend.com/docs/api-reference/emails/send-email) · [URL de ações por e-mail no Firebase](https://firebase.google.com/docs/auth/custom-email-handler)
+
 ## Experimentar o app
 
 - **Comprar:** explore o catálogo, filtre por país e cidade, adicione peças ao carrinho e conclua um pedido com endereço de entrega.
