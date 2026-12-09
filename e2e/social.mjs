@@ -33,7 +33,7 @@ for (const row of [
   ['es', 390, 'Seguir taller', 'Dejar de seguir', 'Publicaciones recientes', 'Enviar mensaje', 'Tipo de mensaje', 'Importe de la oferta', 'Enviar', 'Aceptar oferta', 'Oferta aceptada', 'Detalles de la personalización'],
 ]) {
   const [locale, width, follow, unfollow, recent, message, kind, amount, send, accept, accepted, details] = row;
-  test('seguir, negociar com o vendedor e ler a conversa em ' + locale + ' a ' + width + ' px', async t => {
+  test('seguir, negociar com o vendedor e ler a conversa em ' + locale + ' a ' + width + ' px', {timeout: 30000}, async t => {
     const [sellerContext, buyerContext] = await Promise.all(['1', '2'].map(octet => browser.newContext({
       baseURL, locale, viewport: {width, height: 850}, extraHTTPHeaders: {'X-Forwarded-For': '203.0.113.' + octet},
     })));
@@ -103,6 +103,84 @@ for (const row of [
     assert.equal(followers, 1);
     assert.deepEqual(listings[item.id], {views: 1, favorites: 1});
     if (locale === 'en') {
+      const conversation = buyer.getByRole('button', {name: new RegExp(listingName)});
+      const messageText = 'Vou buscar no sábado.';
+      const submitted = [];
+      const retryStarted = Promise.withResolvers();
+      const allowCommit = Promise.withResolvers();
+      const committed = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const intercept = async route => {
+        if (route.request().method() !== 'POST') return route.continue();
+        submitted.push(route.request().postDataJSON().id);
+        if (submitted.length === 2) {
+          retryStarted.resolve();
+          await allowCommit.promise;
+          const response = await route.fetch();
+          assert.equal(response.status(), 200);
+          committed.resolve();
+          await release.promise;
+        }
+        return route.fulfill({status: 503, json: {error: 'unavailable'}});
+      };
+      await buyer.route('**/api/messages/*', intercept);
+      const messageField = buyer.getByRole('textbox', {name: 'Message', exact: true});
+      await messageField.fill(messageText);
+      await buyer.getByRole('button', {name: 'Send', exact: true}).click();
+      await buyer.getByRole('button', {name: 'Try again', exact: true}).waitFor();
+      await buyer.getByRole('button', {name: 'Back to conversations'}).click();
+      await conversation.click();
+      assert.equal(await messageField.inputValue(), messageText);
+      try {
+        await buyer.getByRole('button', {name: 'Try again', exact: true}).click();
+        await retryStarted.promise;
+        await buyer.getByRole('button', {name: 'Back to conversations'}).click();
+        await conversation.click();
+        await messageField.waitFor();
+        assert.equal(await messageField.inputValue(), messageText);
+        assert.equal(await messageField.isDisabled(), true);
+        allowCommit.resolve();
+        await committed.promise;
+        await buyer.getByRole('button', {name: 'Back to conversations'}).click();
+        await conversation.click();
+        await buyer.getByRole('log').getByText(messageText, {exact: true}).waitFor();
+        assert.equal(await messageField.inputValue(), '');
+        assert.equal(submitted[0], submitted[1]);
+        await sellerPage.reload();
+        await sellerPage.getByRole('button', {name: new RegExp(listingName)}).click();
+        await sellerPage.getByRole('log').getByText(messageText, {exact: true}).waitFor();
+        assert.equal(await sellerPage.getByRole('log').getByText(messageText, {exact: true}).count(), 1);
+      } finally {
+        allowCommit.resolve();
+        release.resolve();
+      }
+      await buyer.unroute('**/api/messages/*', intercept);
+      await buyer.unroute('**/api/listings');
+
+      const second = await post(buyerContext, '/account/register',
+        {email: randomUUID() + '@example.test', password: randomUUID()}, 200);
+      const [loadedFavorites] = await Promise.all([
+        buyer.waitForResponse(response => response.url().endsWith('/api/favorites')),
+        buyer.goto('/?view=saved'),
+      ]);
+      assert.deepEqual(await loadedFavorites.json(), {ids: []});
+      await buyer.getByRole('heading', {name: 'Saved items', exact: true}).waitFor();
+      assert.equal(await buyer.locator('.item-open').filter({hasText: listingName}).count(), 0);
+      await Promise.all([
+        buyer.waitForResponse(response => response.url().endsWith('/api/favorites')),
+        buyer.goto('/?item=' + item.id),
+      ]);
+      const heart = buyer.getByRole('dialog').locator('.actions button[aria-pressed]');
+      assert.equal(await heart.getAttribute('aria-pressed'), 'false');
+      await buyer.route('**/api/listings/' + item.id + '/favorite', route => route.fulfill({status: 503}));
+      await heart.click();
+      await buyer.getByText('Could not sync favorites.').waitFor();
+      assert.equal(await heart.getAttribute('aria-pressed'), 'false');
+      const secondFavorites = await buyerContext.request.get('/api/favorites', {headers: {'X-Account-Id': second.user.id}});
+      assert.deepEqual(await secondFavorites.json(), {ids: []});
+      const sellerAnalytics = await sellerContext.request.get('/api/seller/analytics');
+      assert.equal((await sellerAnalytics.json()).listings[item.id].favorites, 1);
+
       const guest = await browser.newPage({baseURL, locale});
       t.after(() => guest.context().close());
       await guest.addInitScript(() => Object.defineProperty(globalThis.crypto, 'randomUUID', {value: undefined}));

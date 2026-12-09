@@ -94,9 +94,27 @@ export default function App() {
   const [analytics, setAnalytics] = useState(null);
   const visitor = useRef(null);
   const openedSharedItem = useRef(null);
-  const favoriteSync = useRef(new Map());
+  const favoriteSync = useRef(new Set());
+  const [accountFavorites, setAccountFavorites] = useState(null);
+  const [favoriteReadAttempt, setFavoriteReadAttempt] = useState(0);
   const locale = demo.language ?? deviceLanguage;
   const text = message => translate(locale, message);
+
+  useEffect(() => {
+    const id = account.user?.id;
+    if (!id) return;
+    const controller = new AbortController();
+    getSocial('/favorites', id, controller.signal)
+      .then(({ids}) => {
+        if (!controller.signal.aborted && signedInUser.current === id) setAccountFavorites({id, ids});
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && signedInUser.current === id) {
+          setNotice('Não foi possível sincronizar os favoritos.');
+        }
+      });
+    return () => controller.abort();
+  }, [account.user?.id, favoriteReadAttempt]);
 
   useEffect(() => {
     if (!reset) return;
@@ -235,12 +253,16 @@ export default function App() {
   const purchasable = new Set(marketItems.map(item => item.id));
   const owned = new Set(account.items.map(item => item.id));
   const items = [...marketItems, ...demo.items.map(item => ({...item, legacy: true}))].map(item => itemCopy(item, locale));
+  const favoriteIds = account.user ? [
+    ...demo.favorites.filter(id => !items.some(item => item.id === id && item.shopId && !item.legacy)),
+    ...(accountFavorites?.id === account.user.id ? accountFavorites.ids : []),
+  ] : demo.favorites;
   const cartLines = demo.cart.map(line => ({...line, item: items.find(item => item.id === line.id && !item.legacy)}));
   const cartCount = demo.cart.reduce((total, line) => total + line.quantity, 0);
   const needle = normalize(query.trim());
   const visibleItems = items.filter(item => {
     if (studio) return Boolean(item.legacy) === Boolean(localStudio) && studioKey(item) === key;
-    if (buyerView === 'saved') return demo.favorites.includes(item.id);
+    if (buyerView === 'saved') return favoriteIds.includes(item.id);
     if (!exploring || remainingStock(item) === 0) return false;
     return item.country === country &&
       (!city || item.city === city) &&
@@ -327,25 +349,41 @@ export default function App() {
     requestApi('/listings/' + encodeURIComponent(view.id) + '/view', {visitorId: visitor.current}).catch(() => {});
   }, [accountReady, view?.type, view?.id, published]);
 
-  function toggleFavorite(id, fromFeed) {
+  async function toggleFavorite(id, fromFeed) {
     if (fromFeed) includeFeedItem(fromFeed);
+    const item = fromFeed ?? items.find(entry => entry.id === id);
+    if (account.user && item?.shopId && !item.legacy) {
+      const accountId = account.user.id;
+      if (accountFavorites?.id !== accountId) {
+        setFavoriteReadAttempt(attempt => attempt + 1);
+        return;
+      }
+      const key = accountId + ':' + id;
+      if (favoriteSync.current.has(key)) return;
+      favoriteSync.current.add(key);
+      const revision = sessionRevision.current;
+      try {
+        const {saved} = await requestApi('/listings/' + encodeURIComponent(id) + '/favorite',
+          {saved: !accountFavorites.ids.includes(id)}, undefined, 'PUT', accountId);
+        if (sessionRevision.current !== revision) return;
+        setAccountFavorites(current => {
+          if (current?.id !== accountId) return current;
+          const remaining = current.ids.filter(favorite => favorite !== id);
+          return {id: accountId, ids: saved ? [...remaining, id] : remaining};
+        });
+      } catch {
+        if (sessionRevision.current === revision) {
+          setNotice('Não foi possível sincronizar os favoritos.');
+        }
+      } finally {
+        favoriteSync.current.delete(key);
+      }
+      return;
+    }
     const current = demoRef.current.favorites;
     const saved = !current.includes(id);
     const favorites = saved ? [...current, id] : current.filter(favorite => favorite !== id);
     updateDemo({favorites});
-    if (account.user && (fromFeed?.shopId || published?.some(item => item.id === id && item.shopId))) {
-      const accountId = account.user.id;
-      const key = accountId + ':' + id;
-      const pending = (favoriteSync.current.get(key) ?? Promise.resolve())
-        .then(() => requestApi('/listings/' + encodeURIComponent(id) + '/favorite', {saved}, undefined, 'PUT', accountId))
-        .catch(() => {
-          if (signedInUser.current === accountId) setNotice('Não foi possível sincronizar os favoritos.');
-        })
-        .finally(() => {
-          if (favoriteSync.current.get(key) === pending) favoriteSync.current.delete(key);
-        });
-      favoriteSync.current.set(key, pending);
-    }
   }
 
   function includeFeedItem(item) {
@@ -490,6 +528,7 @@ export default function App() {
     const user = session.user?.id ?? null;
     if (sessionChanged || user !== signedInUser.current) sessionRevision.current += 1;
     if (user !== signedInUser.current) {
+      setAccountFavorites(null);
       setView(current => current?.owner && current.owner !== user ? null : current);
     }
     signedInUser.current = user;
@@ -793,7 +832,7 @@ export default function App() {
           {text('Ateliês que sigo')}
         </button>}
         {buyerView === 'following' && <FollowingFeed key={account.user?.id ?? 'guest'} user={account.user} locale={locale} text={text}
-          currency={demo.currency} favorites={demo.favorites} onFavorite={item => toggleFavorite(item.id, item)}
+          currency={demo.currency} favorites={favoriteIds} onFavorite={item => toggleFavorite(item.id, item)}
           onLogin={() => setView({type: 'login', intent: 'following'})} onStudio={visitStudio}
           onItem={item => {
             includeFeedItem(item);
@@ -846,7 +885,7 @@ export default function App() {
         {!isSeller && (exploring || buyerView === 'saved' ||
           (profile && (localStudio || published))) && <Catalog
           items={visibleItems} locale={locale} text={text} currency={currency} converted={converted}
-          query={query} category={category} buyerView={buyerView} favorites={demo.favorites}
+          query={query} category={category} buyerView={buyerView} favorites={favoriteIds}
           onSearch={setQuery} onCategory={setCategory}
           onItem={id => setView({type: 'product', id})} onFavorite={toggleFavorite}
           filterCount={filterCount} onFilters={() => setView({type: 'filters'})}
@@ -870,7 +909,7 @@ export default function App() {
       <Dialogs showStudioLink={!studio} onStudio={openStudio}
         view={view} location={isSeller ? sellerLocation : location} items={isSeller ? sellerItems : items}
         purchasable={purchasable} owned={owned} cartLines={cartLines}
-        favorites={demo.favorites} onFavorite={toggleFavorite} onShare={shareItem} onMessages={openMessages}
+        favorites={favoriteIds} onFavorite={toggleFavorite} onShare={shareItem} onMessages={openMessages}
         checkoutCurrency={demo.currency} onCurrency={changeCurrency}
         locale={locale} text={text} countryName={countryName} filters={filters} currency={currency}
         onView={setDialog} onLocation={changeLocation} onPublish={publish} onEdit={editListing} onAdd={addToCart}

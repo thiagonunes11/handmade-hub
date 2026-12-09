@@ -16,6 +16,10 @@ export async function firebaseCredentialVersion(client, accountId) {
   return row?.version ?? null;
 }
 
+export function pendingFirebaseReset(client, accountId) {
+  return client.one('SELECT 1 FROM handmade.firebase_reset_operations WHERE account_id = $1 AND expires > $2', [accountId, Date.now()]);
+}
+
 function publicUrl(env) {
   const url = URL.parse(env.HANDMADE_PUBLIC_URL?.trim() ?? '');
   if (!url || url.username || url.password || url.search || url.hash) return null;
@@ -136,15 +140,36 @@ export function mountPasswordReset(app, db, env, {findAccount, encryptPassword, 
       if (!proof.response.ok || proof.data.requestType !== 'PASSWORD_RESET' || typeof proof.data.email !== 'string') return invalid();
       const account = await findAccount(proof.data.email.toLowerCase());
       if (!account?.firebase_uid) return invalid();
-      const result = await db.transaction(async tx => {
+      const version = randomBytes(16).toString('hex');
+      // Commit revocation before Firebase can consume the code. If cleanup fails after
+      // confirmation, the temporary sign-in block expires without restoring any session.
+      const started = await db.transaction(async tx => {
         await tx.lock([credentialLock(account.id)]);
-        const confirmed = await firebasePasswordReset(firebaseKey, 'resetPassword', {oobCode: token, newPassword: password});
-        if (!confirmed.response.ok) return confirmed.data.error?.message?.split(' : ')[0];
+        if (await pendingFirebaseReset(tx, account.id)) return false;
+        await tx.run('INSERT INTO handmade.firebase_reset_operations (account_id, version, expires) VALUES ($1, $2, $3) ' +
+          'ON CONFLICT (account_id) DO UPDATE SET version = excluded.version, expires = excluded.expires',
+        [account.id, version, Date.now() + minute]);
         await tx.run('INSERT INTO handmade.firebase_credential_versions (account_id, version) VALUES ($1, $2) ' +
-          'ON CONFLICT (account_id) DO UPDATE SET version = excluded.version', [account.id, randomBytes(16).toString('hex')]);
+          'ON CONFLICT (account_id) DO UPDATE SET version = excluded.version', [account.id, version]);
         await tx.run('DELETE FROM handmade.sessions WHERE seller_id = $1', [account.id]);
-        return 'ok';
+        return true;
       });
+      if (!started) return response.status(429).json({error: 'try_later'});
+      let result;
+      try {
+        result = await db.transaction(async tx => {
+          await tx.lock([credentialLock(account.id)]);
+          const operation = await tx.one('SELECT expires FROM handmade.firebase_reset_operations WHERE account_id = $1 AND version = $2',
+            [account.id, version]);
+          if (!operation || Number(operation.expires) <= Date.now() + deliveryTimeout) return 'expired';
+          const confirmed = await firebasePasswordReset(firebaseKey, 'resetPassword', {oobCode: token, newPassword: password}, undefined, deliveryTimeout);
+          await tx.run('DELETE FROM handmade.firebase_reset_operations WHERE account_id = $1 AND version = $2', [account.id, version]);
+          return confirmed.response.ok ? 'ok' : confirmed.data.error?.message?.split(' : ')[0];
+        });
+      } catch {
+        console.error('Handmade Hub: falha na confirmação da redefinição no Firebase.');
+        return response.status(503).json({error: 'auth_unavailable'});
+      }
       if (result === 'WEAK_PASSWORD' || result === 'PASSWORD_DOES_NOT_MEET_REQUIREMENTS') {
         return response.status(400).json({error: 'invalid_signup'});
       }

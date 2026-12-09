@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { firebaseGoogleIdentity, firebaseIdentity } from './firebase.js';
-import { credentialLock, firebaseCredentialVersion, mountPasswordReset } from './password-reset.js';
+import { credentialLock, firebaseCredentialVersion, mountPasswordReset, pendingFirebaseReset } from './password-reset.js';
 import { countries } from '../src/catalog.js';
 
 const deriveKey = promisify(scrypt);
@@ -106,10 +106,13 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios, deli
     const now = Date.now();
     const token = randomBytes(32).toString('hex');
     const error = await db.transaction(async tx => {
-      if (verify) {
+      if (verify || account.firebase_uid) {
         await tx.lock([credentialLock(account.id)]);
-        const error = await verify(tx);
+        const error = await verify?.(tx);
         if (error) return error;
+        if (account.firebase_uid && await pendingFirebaseReset(tx, account.id)) {
+          return {error: 'try_later', status: 429};
+        }
       }
       if (previous) await tx.run('DELETE FROM handmade.sessions WHERE token = $1', [tokenHash(previous)]);
       await tx.run('DELETE FROM handmade.sessions WHERE expires <= $1', [now]);
@@ -121,7 +124,7 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios, deli
   }
 
   async function createAccount(email, salt, hash, firebaseUid) {
-    const account = {id: randomUUID(), email, can_sell: 0};
+    const account = {id: randomUUID(), email, can_sell: 0, firebase_uid: firebaseUid};
     return db.transaction(async tx => {
       if (firebaseUid) {
         await tx.lock(['firebase-account:' + firebaseUid]);
@@ -167,6 +170,9 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios, deli
 
     if (firebaseKey && (account?.firebase_uid || !account)) {
       const version = account ? await firebaseCredentialVersion(db, account.id) : null;
+      if (account && await pendingFirebaseReset(db, account.id)) {
+        return response.status(429).json({error: 'try_later'});
+      }
       const identity = await firebaseIdentity(firebaseKey, email, password, registering)
         .catch(() => ({error: 'auth_unavailable', status: 503}));
       if (identity.error) return response.status(identity.status).json({error: identity.error});

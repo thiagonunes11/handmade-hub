@@ -104,7 +104,7 @@ test('recovery throttles repeat email and IP requests without revealing account 
   assert.equal((await request('password-reset/request', {email: 'missing@example.test'})).status, 429);
 });
 
-test('Firebase verifies the action code and resets the Firebase password before revoking app sessions', async t => {
+test('Firebase recovery validates the code and keeps sessions revoked if cleanup fails', async t => {
   const firebaseCode = 'firebase-provider-code_oneTime';
   const credentials = {email: 'firebase@example.test', password: 'first-password'};
   let currentPassword = credentials.password;
@@ -144,7 +144,7 @@ test('Firebase verifies the action code and resets the Firebase password before 
     }
     return Response.json({requestType: 'PASSWORD_RESET', email: credentials.email});
   });
-  const {request, mail, origin} = await startApi(t, {FIREBASE_API_KEY: 'firebase-test-key'});
+  const {request, mail, origin, file} = await startApi(t, {FIREBASE_API_KEY: 'firebase-test-key'});
   const registered = await request('register', credentials);
   const signedIn = await request('login', credentials);
   assert.equal(registered.status, 200);
@@ -175,5 +175,27 @@ test('Firebase verifies the action code and resets the Firebase password before 
   assert.equal((await request('session', undefined, registered.cookie)).data.user, null);
   assert.equal((await request('session', undefined, signedIn.cookie)).data.user, null);
   assert.equal((await request('login', credentials)).status, 401);
-  assert.equal((await request('login', {...credentials, password: draft.password})).status, 200);
+  const newSession = await request('login', {...credentials, password: draft.password});
+  assert.equal(newSession.status, 200);
+
+  // A newly issued link changes the provider password even if the database cannot
+  // clear the operation afterward. The existing session must stay revoked.
+  used = false;
+  await request('password-reset/request', {email: credentials.email, locale: 'es'});
+  const db = new DatabaseSync(file);
+  try {
+    db.exec(`CREATE TRIGGER fail_reset_cleanup BEFORE DELETE ON firebase_reset_operations
+      BEGIN SELECT RAISE(ABORT, 'simulated cleanup failure'); END;`);
+    const nextPassword = 'next-password';
+    assert.equal((await request('password-reset/complete', {...draft, password: nextPassword, token: firebaseCode})).status, 503);
+    assert.equal(used, true);
+    assert.equal(currentPassword, nextPassword);
+    assert.equal((await request('session', undefined, newSession.cookie)).data.user, null);
+    assert.equal((await request('login', {...credentials, password: nextPassword})).status, 429);
+    db.prepare('UPDATE firebase_reset_operations SET expires = ?').run(Date.now() - 1);
+    assert.equal((await request('login', {...credentials, password: nextPassword})).status, 200);
+    assert.equal((await request('session', undefined, newSession.cookie)).data.user, null);
+  } finally {
+    db.close();
+  }
 });

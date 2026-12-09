@@ -33,6 +33,7 @@ const schema = [
   'CREATE TABLE IF NOT EXISTS handmade.order_receipts (line_id TEXT PRIMARY KEY REFERENCES handmade.order_lines(id))',
   'CREATE TABLE IF NOT EXISTS handmade.password_resets (token TEXT PRIMARY KEY, account_id TEXT NOT NULL UNIQUE REFERENCES handmade.sellers(id), expires BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.firebase_credential_versions (account_id TEXT PRIMARY KEY REFERENCES handmade.sellers(id), version TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS handmade.firebase_reset_operations (account_id TEXT PRIMARY KEY REFERENCES handmade.sellers(id), version TEXT NOT NULL, expires BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.password_reset_limits (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires BIGINT NOT NULL)',
   ...socialSchema,
   'CREATE INDEX IF NOT EXISTS buyer_orders_account ON handmade.buyer_orders(account_id)',

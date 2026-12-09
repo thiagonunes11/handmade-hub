@@ -136,6 +136,8 @@ test('feed segue ateliês e o painel conta interações apenas nos próprios an�
   await request('/listings/' + first + '/view', {...view, account: buyer});
   const favorite = '/listings/' + first + '/favorite';
   await request(favorite, {account: buyer, method: 'PUT', body: {saved: true}});
+  assert.deepEqual((await request('/favorites', {account: buyer})).data, {ids: [first]});
+  assert.deepEqual((await request('/favorites', {account: seller})).data, {ids: []});
   await request(favorite, {account: buyer, method: 'PUT', body: {saved: true}});
   await request(favorite, {account: seller, method: 'PUT', body: {saved: true}});
   assert.equal((await request('/seller/analytics', {account: buyer})).status, 401);

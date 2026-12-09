@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { requestApi, serverMessage } from './api.js';
 import { formatPrice, itemCopy } from './catalog.js';
 import { ProductPhoto } from './Catalog.jsx';
@@ -50,6 +50,20 @@ const labels = {
 const language = locale => locale?.startsWith('en') ? 1 : locale?.startsWith('es') ? 2 : 0;
 const words = (key, locale) => labels[key][language(locale)];
 const errorCopy = (error, locale, text) => labels[error.message] ? words(error.message, locale) : text(serverMessage(error));
+
+// Keep submitted attempts while a thread is closed. The key identifies the same
+// buyer conversation whether it was opened from a listing or from the inbox.
+const messageAttempts = new Map();
+const attemptListeners = new Set();
+function subscribeAttempts(listener) {
+  attemptListeners.add(listener);
+  return () => attemptListeners.delete(listener);
+}
+function updateAttempt(key, attempt) {
+  if (attempt) messageAttempts.set(key, attempt);
+  else messageAttempts.delete(key);
+  for (const listener of attemptListeners) listener();
+}
 
 export function isMessageableStudio(studioId) {
   return typeof studioId === 'string' && /^shop-(?:[a-z0-9]{12}|[a-f0-9-]{36})$/i.test(studioId);
@@ -188,39 +202,39 @@ function peer(conversation, locale) {
   return conversation.role === 'seller' ? conversation.buyerName || words('buyer', locale) : conversation.maker || words('studio', locale);
 }
 
-function Submission({thread, context, onSend, locale, busy}) {
-  const [kind, setKind] = useState(context?.kind ?? 'message');
-  const form = useRef(null);
-  const draft = useRef(null);
+function Submission({thread, context, attempt, onSend, locale, busy}) {
+  const [kind, setKind] = useState(attempt?.body.kind ?? context?.kind ?? 'message');
   const kinds = ['message'];
   if (thread.currency) kinds.push('offer');
   if (thread.role !== 'seller') kinds.push('customization');
   const currentKind = kinds.includes(kind) ? kind : 'message';
-  async function submit(event) {
+  const status = attempt?.error?.status;
+  const uncertain = Boolean(attempt?.error && (!status || status >= 500 || status === 409));
+  function submit(event) {
     event.preventDefault();
     if (busy) return;
-    const inputs = new FormData(event.currentTarget);
-    const body = {kind: currentKind, text: inputs.get('message')};
-    if (currentKind === 'offer') body.amountCents = Math.round(Number(inputs.get('amount')) * 100);
-    const key = JSON.stringify(body);
-    if (draft.current?.key !== key) draft.current = {id: crypto.randomUUID(), key};
-    if (await onSend({...body, id: draft.current.id})) {
-      draft.current = null;
-      form.current?.reset();
-      setKind('message');
+    if (uncertain) {
+      onSend(attempt.body);
+      return;
     }
+    const inputs = new FormData(event.currentTarget);
+    const body = {kind: currentKind, text: inputs.get('message').trim()};
+    if (currentKind === 'offer') body.amountCents = Math.round(Number(inputs.get('amount')) * 100);
+    onSend(body);
   }
-  return <form className="form" ref={form} onSubmit={submit}>
-    <label>{words('kind', locale)}<select value={currentKind} onChange={event => setKind(event.target.value)} disabled={busy}>
+  return <form className="form" onSubmit={submit}>
+    <label>{words('kind', locale)}<select value={currentKind} onChange={event => setKind(event.target.value)} disabled={busy || uncertain}>
       {kinds.map(option => <option key={option} value={option}>{words(option, locale)}</option>)}
     </select></label>
     {currentKind === 'offer' && <label>{words('amount', locale)} · {thread.currency}
-      <input name="amount" type="number" inputMode="decimal" min="0.01" max="999999" step="0.01" required disabled={busy} />
+      <input name="amount" type="number" inputMode="decimal" min="0.01" max="999999" step="0.01" required disabled={busy || uncertain}
+        defaultValue={attempt?.body.amountCents == null ? undefined : attempt.body.amountCents / 100} />
     </label>}
     <label>{words(currentKind === 'offer' ? 'optional' : currentKind === 'customization' ? 'details' : 'message', locale)}
-      <textarea name="message" rows={3} maxLength={2000} required={currentKind !== 'offer'} disabled={busy} />
+      <textarea name="message" rows={3} maxLength={2000} required={currentKind !== 'offer'} disabled={busy || uncertain}
+        defaultValue={attempt?.body.text} />
     </label>
-    <button type="submit" className="primary" disabled={busy}>{words(busy ? 'sending' : 'send', locale)}</button>
+    <button type="submit" className="primary" disabled={busy}>{words(busy ? 'sending' : attempt ? 'retry' : 'send', locale)}</button>
   </form>;
 }
 
@@ -232,32 +246,52 @@ function Thread({context, selected, user, locale, text, onItem, onBack}) {
   const [error, setError] = useState(null);
   const thread = read.data?.conversation ?? read.data;
   const messages = thread?.messages ?? [];
+  const attemptKey = thread && (thread.role === 'seller'
+    ? JSON.stringify([user.id, thread.id])
+    : JSON.stringify([user.id, thread.studioId, thread.listingId ?? '']));
+  const attempt = useSyncExternalStore(subscribeAttempts, () => messageAttempts.get(attemptKey));
+  const delivered = attempt && messages.some(message => message.id === attempt.id && message.mine);
+  const previousAttempt = useRef(null);
+  useEffect(() => {
+    if (delivered && messageAttempts.get(attemptKey) === attempt) updateAttempt(attemptKey, null);
+    if (!attempt && previousAttempt.current) read.retry();
+    previousAttempt.current = attempt;
+  }, [attemptKey, attempt, delivered]);
   const latest = messages.at(-1)?.id;
   const log = useRef(null);
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [latest]);
 
-  async function save(path, body, method) {
+  async function save(path, body, method, message = false) {
     if (busy) return false;
     setBusy(true);
     setError(null);
     try {
       const updated = await requestApi(path, body, undefined, method, user.id);
       read.replace(selected ? updated : {conversation: updated});
-      return true;
+      return null;
     } catch (failure) {
-      setError(failure);
+      if (!message) setError(failure);
       if (['offer_conflict', 'message_conflict'].includes(failure.message)) read.retry();
-      return false;
+      return failure;
     } finally {
       setBusy(false);
     }
   }
-  function send(body) {
-    return thread.id ? save('/messages/' + thread.id, body, 'POST') : save('/messages', {
-      ...body, studioId: thread.studioId, ...(thread.listingId && {listingId: thread.listingId}),
-    }, 'POST');
+  async function send(body) {
+    const earlier = messageAttempts.get(attemptKey);
+    if (busy || earlier?.busy) return;
+    const id = earlier && JSON.stringify(earlier.body) === JSON.stringify(body) ? earlier.id : crypto.randomUUID();
+    const sending = {id, body, busy: true};
+    updateAttempt(attemptKey, sending);
+    const payload = {...body, id};
+    const failure = thread.id ? await save('/messages/' + thread.id, payload, 'POST', true) : await save('/messages', {
+      ...payload, studioId: thread.studioId, ...(thread.listingId && {listingId: thread.listingId}),
+    }, 'POST', true);
+    if (messageAttempts.get(attemptKey) === sending) {
+      updateAttempt(attemptKey, failure ? {...sending, busy: false, error: failure} : null);
+    }
   }
   function respond(message, status) {
     return save('/messages/' + thread.id + '/offers/' + message.id, {status}, 'PUT');
@@ -285,8 +319,9 @@ function Thread({context, selected, user, locale, text, onItem, onBack}) {
           </div>}
         </li>)}
       </ol> : <p className="meta">{words('noMessages', locale)}</p>}
-      <Submission thread={thread} context={context} onSend={send} locale={locale} busy={busy} />
-      {error && <p role="alert">{errorCopy(error, locale, text)}</p>}
+      <Submission key={delivered ? '' : attempt?.id ?? ''} thread={thread} context={context}
+        attempt={delivered ? null : attempt} onSend={send} locale={locale} busy={busy || Boolean(attempt?.busy && !delivered)} />
+      {(error || (!delivered && attempt?.error)) && <p role="alert">{errorCopy(error || attempt.error, locale, text)}</p>}
     </>}
   </>;
 }

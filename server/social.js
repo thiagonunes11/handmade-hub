@@ -140,6 +140,11 @@ export function mountSocial(app, db, {listings, listing, orders, demoCatalog}) {
     response.json({ok: true});
   });
 
+  app.get('/favorites', requireAccount, async (request, response) => {
+    const favorites = await db.all('SELECT listing_id FROM handmade.listing_favorites WHERE account_id = $1', [request.account.id]);
+    response.json({ids: favorites.map(row => row.listing_id)});
+  });
+
   app.put('/listings/:id/favorite', requireAccount, async (request, response) => {
     const {id} = request.params;
     const {saved} = request.body ?? {};
@@ -147,10 +152,12 @@ export function mountSocial(app, db, {listings, listing, orders, demoCatalog}) {
     if (saved) {
       await db.run('INSERT INTO handmade.listing_favorites (listing_id, account_id) ' +
         'SELECT id, $2 FROM handmade.listings WHERE id = $1 AND seller_id <> $2 ON CONFLICT DO NOTHING', [id, request.account.id]);
+      const favorite = await db.one('SELECT 1 FROM handmade.listing_favorites WHERE listing_id = $1 AND account_id = $2', [id, request.account.id]);
+      return response.json({saved: Boolean(favorite)});
     } else {
       await db.run('DELETE FROM handmade.listing_favorites WHERE listing_id = $1 AND account_id = $2', [id, request.account.id]);
     }
-    response.json({saved});
+    response.json({saved: false});
   });
 
   app.get('/seller/analytics', requireAccount, async (request, response) => {
