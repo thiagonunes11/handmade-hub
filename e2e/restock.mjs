@@ -97,10 +97,13 @@ for (const width of [1440, 390]) {
         assert(account.x + account.width <= launch.x + 1 && launch.x + launch.width <= language.x + 1, 'sino entre Minha conta e idioma');
         assert(Math.abs((account.y + account.height / 2) - (launch.y + launch.height / 2)) < 6);
       } else {
-        const account = await buyer.locator('.mobile-nav button').filter({has: buyer.locator('.account-icon')}).boundingBox();
+        const language = await buyer.locator('.language-select').boundingBox();
         const launch = await bell(buyer, locale).boundingBox();
-        assert(Math.abs(launch.x - (account.x + account.width)) < 8, 'sino ao lado de Conta');
-        assert(launch.x + launch.width <= 390);
+        assert(language.x + language.width <= launch.x + 1, 'sino à direita do idioma');
+        assert(Math.abs((language.y + language.height / 2) - (launch.y + launch.height / 2)) < 6);
+        assert(launch.x >= 0 && launch.x + launch.width <= 390, 'sino inteiro dentro da tela');
+        assert.equal(await bell(buyer, locale).count(), 1);
+        assert.equal(await buyer.locator('.mobile-nav .notification-launch, .mobile-nav .bell-icon').count(), 0);
         assert.equal(await buyer.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       }
 
@@ -221,6 +224,18 @@ test('uma segunda aba do mesmo navegador adota o aviso já lido', async t => {
   await first.bringToFront();
   await first.waitForFunction(() => !document.querySelector('.notification-count'));
   assert.equal(await unread(first), '');
+});
+
+test('sino cabe a 320 px e o seletor de idioma segue funcional', async t => {
+  const page = await openPage(t, 'pt-BR', 320);
+  await page.goto('/');
+  await page.getByLabel('Idioma').selectOption('en');
+  await bell(page, 'en').waitFor();
+  const launch = await bell(page, 'en').boundingBox();
+  const language = await page.locator('.language-select').boundingBox();
+  assert(language.x + language.width <= launch.x + 1 && launch.x + launch.width <= 320);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.equal(await page.locator('html').getAttribute('lang'), 'en');
 });
 
 test('sem avisos o painel diz isso e o contador não aparece', async t => {

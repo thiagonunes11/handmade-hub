@@ -596,7 +596,7 @@ export default function App() {
                 aria-current={buyerView === 'account' ? 'page' : undefined} onClick={openAccount}>
                 <AccountIcon />{text('Minha conta')}
               </a>}
-              {!isSeller && <button type="button" className="plain buyer-tab notification-launch" aria-haspopup="dialog"
+              {!isSeller && <button type="button" className="plain notification-launch" aria-haspopup="dialog"
                 aria-label={text('Notificações')} aria-describedby={unread ? 'notification-unread' : undefined}
                 onClick={() => setView({type: 'notifications'})}>
                 <BellIcon />{unread > 0 && <span className="notification-count" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
@@ -723,11 +723,6 @@ export default function App() {
         ))}
         <button type="button" aria-haspopup="dialog" onClick={() => setView({type: 'account'})}>
           <AccountIcon />{text('Conta')}
-        </button>
-        <button type="button" className="mobile-bell" aria-haspopup="dialog" aria-label={text('Notificações')}
-          aria-describedby={unread ? 'notification-unread-mobile' : undefined} onClick={() => setView({type: 'notifications'})}>
-          <BellIcon />{unread > 0 && <span className="notification-count" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
-          {unread > 0 && <span id="notification-unread-mobile" className="sr-only">{unread} {text(unread === 1 ? 'não lida' : 'não lidas')}</span>}
         </button>
       </nav>}
 
