@@ -62,7 +62,7 @@ export default function Catalog({ items, locale, text, currency, converted, quer
                 <span className="item-title">{item.title}</span>
                 <span className="meta">{item.maker} · {item.city}</span>
                 <span className="price">{formatPrice(item, locale, currency)}</span>
-                <span className="seller-status">{text(item.legacy ? 'Somente consulta' : remainingStock(item) === 0 ? 'Esgotado' : fulfillmentLabel(item))}</span>
+                <span className="seller-status">{text(item.legacy ? 'Somente consulta' : item.shopVacation ? 'Modo férias' : remainingStock(item) === 0 ? 'Esgotado' : fulfillmentLabel(item))}</span>
               </button>
               <button
                 type="button"

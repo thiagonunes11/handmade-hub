@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import BackToAccount from './BackToAccount.jsx';
-import { countries } from './catalog.js';
+import { countries, displayCurrencies, formatPrice } from './catalog.js';
 import { formatAmount, fulfillmentFor, fulfillmentLabel, pickupInstructionsFor, remainingStock, shippingCents, unitCents } from './commerce.js';
 import { getOrder, requestApi, serverMessage } from './api.js';
 
@@ -60,6 +60,7 @@ export function ProductPurchase({ item, commerce, ownListing, locale, text, onAd
 
   if (!commerce) return <p className="meta">{text('Anúncio anterior disponível apenas para consulta.')}</p>;
   if (ownListing) return <p className="meta">{text('Este anúncio pertence à sua conta de vendedor.')}</p>;
+  if (item.shopVacation) return <p className="item-availability">{text('Esta loja está em modo férias.')}</p>;
 
   if (remainingStock(item) === 0) return <p className="item-availability">{text('Esgotado')}</p>;
 
@@ -82,24 +83,42 @@ export function ProductPurchase({ item, commerce, ownListing, locale, text, onAd
   );
 }
 
-function Totals({ subtotal, country, locale, text, pickup = false }) {
-  const {currency} = countries[country];
+function displayedAmount(cents, country, locale, currency) {
+  return formatPrice({country, price: cents / 100}, locale, currency);
+}
+
+function Totals({ subtotal, country, currency, locale, text, pickup = false }) {
+  const original = countries[country].currency;
+  const converted = currency !== 'local' && currency !== original;
   const shipping = pickup ? 0 : shippingCents[country];
   return (
-    <dl className="order-totals">
-      <div><dt>{text('Subtotal')}</dt><dd>{formatAmount(subtotal, currency, locale)}</dd></div>
-      <div><dt>{text(pickup ? 'Frete' : 'Frete simulado')}</dt><dd>{formatAmount(shipping, currency, locale)}</dd></div>
-      <div><dt>{text('Total')}</dt><dd>{formatAmount(subtotal + shipping, currency, locale)}</dd></div>
-    </dl>
+    <>
+      <dl className="order-totals">
+        <div><dt>{text('Subtotal')}</dt><dd>{displayedAmount(subtotal, country, locale, currency)}</dd></div>
+        <div><dt>{text(pickup ? 'Frete' : 'Frete simulado')}</dt><dd>{displayedAmount(shipping, country, locale, currency)}</dd></div>
+        <div><dt>{text('Total')}</dt><dd>{displayedAmount(subtotal + shipping, country, locale, currency)}</dd></div>
+        <div>
+          <dt>{text('Total na moeda original do anúncio')}</dt>
+          <dd>{new Intl.NumberFormat(locale, {style: 'currency', currency: original, currencyDisplay: 'code'}).format((subtotal + shipping) / 100)}</dd>
+        </div>
+      </dl>
+      {converted && <p className="meta">{text('Conversão estimada com câmbio simulado.')}</p>}
+    </>
   );
 }
 
 const subtotalFor = lines => lines.reduce((total, {item, quantity, personalization}) =>
   total + (item ? unitCents(item, personalization) * quantity : 0), 0);
 
-export function Cart({ lines, locale, text, onQuantity, onCheckout }) {
+function readyForCheckout(lines, country) {
+  return Boolean(country) && lines.every(({item, quantity}) =>
+    item?.country === country && !item.shopVacation && quantity <= remainingStock(item),
+  );
+}
+
+export function Cart({ lines, currency = 'local', locale, text, onQuantity, onCheckout }) {
   const country = lines.find(line => line.item)?.item.country;
-  const checkoutReady = country && lines.every(line => line.item?.country === country && line.quantity <= remainingStock(line.item));
+  const checkoutReady = readyForCheckout(lines, country);
   return (
     <section className="commerce-page" aria-labelledby="catalogo" id="buyer-commerce">
       <h1 id="catalogo">{text('Carrinho')}</h1>
@@ -114,7 +133,8 @@ export function Cart({ lines, locale, text, onQuantity, onCheckout }) {
                   {fulfillmentFor(item).mode === 'made' && <> · <ProductionTime days={fulfillmentFor(item).productionDays} text={text} /></>}
                 </p>
                 {personalization && <p className="meta">{text('Personalização')} · {personalization}</p>}
-                <p className="price">{formatAmount(unitCents(item, personalization) * quantity, countries[item.country].currency, locale)}</p>
+                {item.shopVacation && <p className="item-availability">{text('Esta loja está em modo férias.')}</p>}
+                <p className="price">{displayedAmount(unitCents(item, personalization) * quantity, item.country, locale, currency)}</p>
               </>
             )}
             <div className="cart-controls">
@@ -122,7 +142,7 @@ export function Cart({ lines, locale, text, onQuantity, onCheckout }) {
                 <div role="group" className="quantity" aria-label={text('Quantidade')}>
                   <button type="button" className="secondary" aria-label={text('Diminuir quantidade')} disabled={quantity <= 1} onClick={() => onQuantity(id, quantity - 1)}>−</button>
                   <span>{quantity}</span>
-                  <button type="button" className="secondary" aria-label={text('Aumentar quantidade')} disabled={quantity >= Math.min(99, remainingStock(item))} onClick={() => onQuantity(id, quantity + 1)}>+</button>
+                  <button type="button" className="secondary" aria-label={text('Aumentar quantidade')} disabled={item.shopVacation || quantity >= Math.min(99, remainingStock(item))} onClick={() => onQuantity(id, quantity + 1)}>+</button>
                 </div>
               )}
               <button type="button" className="plain" onClick={() => onQuantity(id, 0)}>{text('Remover')}</button>
@@ -130,7 +150,7 @@ export function Cart({ lines, locale, text, onQuantity, onCheckout }) {
           </article>
         ))}
       </div>
-      {country && <Totals subtotal={subtotalFor(lines)} country={country} locale={locale} text={text} />}
+      {country && <Totals subtotal={subtotalFor(lines)} country={country} currency={currency} locale={locale} text={text} />}
       {!!lines.length && !checkoutReady && <p className="form-error">{text('Revise a disponibilidade antes de continuar.')}</p>}
       {!!lines.length && <button type="button" className="primary" disabled={!checkoutReady} onClick={onCheckout}>{text('Ir para checkout')}</button>}
     </section>
@@ -144,7 +164,7 @@ function newCheckout() {
   };
 }
 
-export function Checkout({ lines, locale, text, countryName, onOrder, guest }) {
+export function Checkout({ lines, currency = 'local', onCurrency, locale, text, countryName, onOrder, guest }) {
   const [reference] = useState(newCheckout);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -152,10 +172,11 @@ export function Checkout({ lines, locale, text, countryName, onOrder, guest }) {
   const country = lines.find(line => line.item)?.item.country;
   const pickupAvailable = Boolean(country) && lines.every(({item}) => pickupInstructionsFor(item));
   const pickup = pickupAvailable && method === 'pickup';
-  const checkoutReady = country && lines.every(line => line.item?.country === country && line.quantity <= remainingStock(line.item));
+  const checkoutReady = readyForCheckout(lines, country);
 
   async function submit(event) {
     event.preventDefault();
+    if (!checkoutReady || submitting) return;
     const data = new FormData(event.currentTarget);
     data.delete('methodChoice');
     const contact = Object.fromEntries(data);
@@ -199,7 +220,13 @@ export function Checkout({ lines, locale, text, countryName, onOrder, guest }) {
           <label>{text('Cidade de entrega')}<input name="city" autoComplete="shipping address-level2" maxLength={90} required /></label>
           <label>{text('Código postal')}<input name="postalCode" autoComplete="shipping postal-code" maxLength={20} required /></label>
         </fieldset>}
-        <Totals subtotal={subtotalFor(lines)} country={country} locale={locale} text={text} pickup={pickup} />
+        {onCurrency && <label>
+          {text('Moeda de exibição')}
+          <select value={currency} onChange={event => onCurrency(event.target.value)}>
+            {displayCurrencies.map(code => <option key={code} value={code}>{code === 'local' ? text('Moeda local') : code}</option>)}
+          </select>
+        </label>}
+        <Totals subtotal={subtotalFor(lines)} country={country} currency={currency} locale={locale} text={text} pickup={pickup} />
         <p className="meta">{text('Pagamento simulado. Nenhum valor será cobrado.')}</p>
         <button className="primary" disabled={submitting || !checkoutReady} type="submit">{text('Confirmar pedido')}</button>
       </form>}
@@ -210,6 +237,8 @@ export function Checkout({ lines, locale, text, countryName, onOrder, guest }) {
 
 export function BuyerOrders({ user, references, locale, text, onSignIn, onAccount }) {
   const [history, setHistory] = useState(null);
+  const [confirming, setConfirming] = useState(false);
+  const [receiptError, setReceiptError] = useState('');
   useEffect(() => {
     const controller = new AbortController();
     const {signal} = controller;
@@ -229,6 +258,26 @@ export function BuyerOrders({ user, references, locale, text, onSignIn, onAccoun
     return () => controller.abort();
   }, [user, references]);
 
+  async function confirmReceipt(order, line) {
+    const token = references.find(reference => reference.id === order.id)?.token;
+    if ((!user && !token) || confirming) return;
+    setConfirming(true);
+    setReceiptError('');
+    try {
+      const confirmed = await requestApi(
+        '/orders/' + order.id + '/items/' + line.itemId + '/receive', {}, undefined, 'POST', token ? undefined : user.id, token,
+      );
+      setHistory(current => ({
+        ...current,
+        orders: current.orders.map(entry => entry.id === confirmed.id ? confirmed : entry),
+      }));
+    } catch (error) {
+      setReceiptError(serverMessage(error));
+    } finally {
+      setConfirming(false);
+    }
+  }
+
   return (
     <section className="commerce-page" aria-labelledby="catalogo">
       <BackToAccount text={text} onClick={onAccount} />
@@ -239,6 +288,7 @@ export function BuyerOrders({ user, references, locale, text, onSignIn, onAccoun
       </div>}
       {history === null && <p role="status">{text('Carregando pedidos…')}</p>}
       {history?.failed && <p role="alert">{text('Alguns pedidos não puderam ser carregados.')}</p>}
+      {receiptError && <p className="form-error" role="alert">{text(receiptError)}</p>}
       {history && !history.failed && !history.orders.length && <p className="seller-empty">{text('Você ainda não fez nenhum pedido.')}</p>}
       <div className="order-list">
         {history?.orders.map(order => (
@@ -253,13 +303,15 @@ export function BuyerOrders({ user, references, locale, text, onSignIn, onAccoun
               {order.items.map(line => (
                 <li key={line.itemId}>
                   <strong>{line.quantity} × {line.title}</strong>
-                  <span className="meta">{text(order.deliveryMethod === 'pickup'
+                  <span className="meta">{text(line.received ? 'Recebimento confirmado' : order.deliveryMethod === 'pickup'
                     ? (line.pickupCompleted ? 'Retirada concluída' : 'Retirada a combinar')
                     : (line.shipped ? 'Enviado' : 'Em preparação'))}
                     {!line.shipped && !line.pickupCompleted && line.mode === 'made' && <> · <ProductionTime days={line.productionDays} text={text} /></>}
                   </span>
                   {line.pickupInstructions && <span className="meta">{text('Instruções de retirada')} · {line.pickupInstructions}</span>}
                   {line.personalization && <span className="meta">{text('Personalização')} · {line.personalization}</span>}
+                  {line.canConfirmReceipt && <button type="button" className="secondary" disabled={confirming}
+                    onClick={() => confirmReceipt(order, line)}>{text('Confirmar recebimento')}</button>}
                 </li>
               ))}
             </ul>

@@ -1,8 +1,12 @@
 // `account` is the account the form was opened for; the API refuses the write if the session changed since.
-export async function requestApi(path, body, signal, method = 'POST', account) {
+export async function requestApi(path, body, signal, method = 'POST', account, token) {
   const response = await fetch('/api' + path, body === undefined ? {signal} : {
     method,
-    headers: {'Content-Type': 'application/json', ...(account == null ? {} : {'X-Account-Id': String(account)})},
+    headers: {
+      'Content-Type': 'application/json',
+      ...(account == null ? {} : {'X-Account-Id': String(account)}),
+      ...(token ? {Authorization: 'Bearer ' + token} : {}),
+    },
     body: JSON.stringify(body),
     signal,
   });
@@ -57,6 +61,8 @@ export function serverMessage(error) {
     invalid_review: 'Confira a nota e o comentário.',
     profile_required: 'Adicione seu nome e sobrenome no perfil para avaliar.',
     invalid_profile: 'Confira o nome, o sobrenome e o telefone.',
+    shop_on_vacation: 'Uma das lojas está em modo férias. Revise o carrinho.',
+    receipt_unavailable: 'O recebimento ainda não pode ser confirmado.',
     account_changed: 'A conta mudou em outra aba. Confira os dados antes de salvar de novo.',
     review_conflict: 'Sua avaliação foi alterada em outra sessão. Confira a versão atual na lista e salve de novo para substituí-la.',
     invalid_shop: 'Confira o nome e a localização da loja.',

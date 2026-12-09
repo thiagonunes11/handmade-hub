@@ -3,8 +3,9 @@ import { categories, countries, formatPrice, studioKey } from './catalog.js';
 import { ProductPhoto } from './Catalog.jsx';
 import { preparePhoto } from './storage.js';
 import AccountLogin from './AccountLogin.jsx';
-import Avatar, { PhotoPicker } from './Avatar.jsx';
+import { PhotoPicker } from './Avatar.jsx';
 import { serverMessage } from './api.js';
+import { Messages, isMessageableStudio } from './Social.jsx';
 import { closeOnBackdropClick } from './backdrop.js';
 import { Checkout, FulfillmentFields, ProductPurchase, ProductionTime } from './Commerce.jsx';
 import { amountInCents, fulfillmentFor, fulfillmentLabel, isPickupLocation, remainingStock } from './commerce.js';
@@ -216,15 +217,17 @@ function ListingForm({ location, shop, item, text, countryName, onPublish, onEdi
           </label>
         </div>
         {!original && !shop && <label>{text('Nome do ateliê')}<input name="maker" maxLength={55} required /></label>}
-        {!original && <LocationFields selection={selection} onChange={setSelection} text={text} countryName={countryName} selling />}
+        {!original && !shop && <LocationFields selection={selection} onChange={setSelection} text={text} countryName={countryName} selling />}
+        <label>{text('Descrição da peça')}<textarea name="description" rows={2} maxLength={320} defaultValue={original?.description} /></label>
         <FulfillmentFields item={original} currency={countries[selection.country].currency} text={text} />
-        {isPickupLocation(selection) && <PickupFields pickup={original?.pickup} text={text} />}
-        {original ? <label>{text('Descrição da peça')}<textarea name="description" rows={2} maxLength={320} defaultValue={original.description} /></label> :
-        <details className="listing-details">
-          <summary>{text(shop ? 'Descrição da peça (opcional)' : 'Descrição e história do ateliê (opcional)')}</summary>
-          <label>{text('Descrição da peça')}<textarea name="description" rows={2} maxLength={320} /></label>
-          {!shop && <label>{text('História do ateliê')}<textarea name="story" rows={3} maxLength={480} /></label>}
-        </details>}
+        {!original && shop ? <details className="listing-details">
+          <summary>{text('Opções de envio')}</summary>
+          <LocationFields selection={selection} onChange={setSelection} text={text} countryName={countryName} selling />
+          {isPickupLocation(selection) && <PickupFields text={text} />}
+        </details> : <>
+          {isPickupLocation(selection) && <PickupFields pickup={original?.pickup} text={text} />}
+          {!original && <label>{text('História do ateliê')}<textarea name="story" rows={3} maxLength={480} /></label>}
+        </>}
         {!original && <label className="check"><input name="handmade" type="checkbox" required />{text('Eu fiz esta peça.')}</label>}
         <button className="primary" type="submit" disabled={submitting}>{text(original ? 'Salvar alterações' : 'Publicar no catálogo de demonstração')}</button>
         {error && <p role="alert">{text(error)}</p>}
@@ -236,7 +239,7 @@ function ListingForm({ location, shop, item, text, countryName, onPublish, onEdi
 function ShopSetup({location, shop, text, countryName, onSave}) {
   const [selection, setSelection] = useState(() => ({
     country: shop?.country ?? location.country,
-    city: shop?.city ?? location.city ?? '',
+    city: shop?.city || location.city || countries[location.country].cities[0],
   }));
   const [name, setName] = useState(shop?.name ?? '');
   const [story, setStory] = useState(shop?.story ?? '');
@@ -244,75 +247,44 @@ function ShopSetup({location, shop, text, countryName, onSave}) {
   const [photo, setPhoto] = useState();
   const [processing, setProcessing] = useState(false);
   const shownPhoto = photo === undefined ? shop?.photo : photo;
-  const [reviewing, setReviewing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const heading = useRef(null);
 
-  useEffect(() => { heading.current?.focus(); }, [reviewing]);
+  useEffect(() => { heading.current?.focus(); }, []);
 
   async function submit(event) {
     event.preventDefault();
     if (processing) return;
-    if (!reviewing && !shop) {
-      const cleanName = name.trim().replace(/\s+/g, ' ');
-      if (cleanName.length < 3 || !countries[selection.country].cities.includes(selection.city)) {
-        setError('Confira o nome e a localização da loja.');
-        return;
-      }
-      setName(cleanName);
-      setError('');
-      setReviewing(true);
-      return;
-    }
-
     setError('');
     setSubmitting(true);
     try {
       await onSave({...selection, name, story, handmade: new FormData(event.currentTarget).has('handmade'),
         ...(photo !== undefined && {photo})});
     } catch (failure) {
-      if (['invalid_shop', 'shop_name_taken'].includes(failure.message)) setReviewing(false);
       setError(serverMessage(failure));
       setSubmitting(false);
     }
   }
 
   return <>
-    <h2 id="panel-title" ref={heading} tabIndex={-1}>{text(shop ? 'Editar loja' : reviewing ? 'Revise sua loja' : 'Configurar loja')}</h2>
-    {!shop && <ol className="shop-steps" aria-label={text('Etapas da abertura da loja')}>
-      <li aria-current={!reviewing ? 'step' : undefined}>{text('Dados da loja')}</li>
-      <li aria-current={reviewing ? 'step' : undefined}>{text('Revisar e abrir')}</li>
-    </ol>}
+    <h2 id="panel-title" ref={heading} tabIndex={-1}>{text(shop ? 'Editar loja' : 'Configurar loja')}</h2>
     <form className="form" onSubmit={submit}>
-      {reviewing ? <>
-        <dl className="shop-review">
-          <div><dt>{text('Nome da loja')}</dt><dd className="shop-review-name"><Avatar photo={shownPhoto} name={name} />{name}</dd></div>
-          <div><dt>{text('Localização')}</dt><dd>{selection.city}, {countryName(selection.country)}</dd></div>
-          <div><dt>{text('Moeda inicial dos anúncios')}</dt><dd>{countries[selection.country].currency}</dd></div>
-          {story.trim() && <div><dt>{text('História do ateliê')}</dt><dd className="studio-story">{story.trim()}</dd></div>}
-        </dl>
-        <label className="check"><input name="handmade" type="checkbox" required />{text('Vou vender peças feitas por mim.')}</label>
-      </> : <>
-        <PhotoPicker photo={shownPhoto} name={name} disabled={submitting} text={text}
-          onChange={value => { setPhoto(value); setError(''); }} onError={setError} onProcessing={setProcessing} />
-        <label>{text('Nome da loja')}<input name="name" minLength={3} maxLength={55} value={name} onChange={event => setName(event.target.value)} required /></label>
-        <LocationFields selection={selection} onChange={setSelection} text={text} countryName={countryName} selling shop />
-        <label>{text('História da loja (opcional)')}<textarea name="story" rows={3} maxLength={480} value={story} onChange={event => setStory(event.target.value)} /></label>
-      </>}
+      <PhotoPicker photo={shownPhoto} name={name} disabled={submitting} text={text}
+        onChange={value => { setPhoto(value); setError(''); }} onError={setError} onProcessing={setProcessing} />
+      <label>{text('Nome da loja')}<input name="name" minLength={3} maxLength={55} value={name} onChange={event => setName(event.target.value)} required /></label>
+      <LocationFields selection={selection} onChange={setSelection} text={text} countryName={countryName} selling shop />
+      <label>{text('História da loja (opcional)')}<textarea name="story" rows={3} maxLength={480} value={story} onChange={event => setStory(event.target.value)} /></label>
+      {!shop && <label className="check"><input name="handmade" type="checkbox" required />{text('Vou vender peças feitas por mim.')}</label>}
       {error && <p className="form-error" role="alert">{text(error)}</p>}
       <div className="shop-form-actions">
-        {reviewing && <button className="secondary" type="button" disabled={submitting} onClick={() => {
-          setError('');
-          setReviewing(false);
-        }}>{text('Voltar')}</button>}
-        <button className="primary" type="submit" disabled={submitting || processing}>{text(shop ? 'Salvar alterações' : reviewing ? 'Abrir loja' : 'Continuar')}</button>
+        <button className="primary" type="submit" disabled={submitting || processing}>{text(shop ? 'Salvar alterações' : 'Abrir loja')}</button>
       </div>
     </form>
   </>;
 }
 
-export default function Dialogs({ showStudioLink, onStudio, view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, onView, onLocation, onPublish, onEdit, onAdd, onOrder, onOrders, onFilters, onAuthenticate, onGoogle, account, onSignOut, onSell, onSaveShop, onEditProfile }) {
+export default function Dialogs({ showStudioLink, onStudio, view, location, items, purchasable, owned, cartLines, locale, text, countryName, filters, currency, checkoutCurrency, onCurrency, favorites, onFavorite, onShare, onMessages, onView, onLocation, onPublish, onEdit, onAdd, onOrder, onOrders, onFilters, onAuthenticate, onGoogle, account, onSignOut, onSell, onSaveShop, onEditProfile }) {
   const dialogRef = useRef(null);
   const close = () => dialogRef.current.close();
   const isOpen = Boolean(view);
@@ -328,6 +300,17 @@ export default function Dialogs({ showStudioLink, onStudio, view, location, item
 
   if (view?.type === 'login') {
     content = <AccountLogin key={view.intent} text={text} onAuthenticate={onAuthenticate} onGoogle={onGoogle} intent={view.intent} />;
+  } else if (view?.type === 'messages') {
+    content = <>
+      <h2 id="panel-title">{text('Mensagens')}</h2>
+      <Messages key={account.user?.id} user={account.user} context={view.context} locale={locale} text={text} heading={false}
+        onLogin={() => onMessages(view.context)} onItem={id => onView({type: 'product', id})} />
+    </>;
+  } else if (view?.type === 'share-item') {
+    content = <>
+      <h2 id="panel-title">{text('Compartilhar peça')}</h2>
+      <label className="form">{text('Link da peça')}<input readOnly value={view.url} onFocus={event => event.target.select()} /></label>
+    </>;
   } else if (view?.type === 'account') {
     content = <>
       <h2 id="panel-title">{text('Minha conta')}</h2>
@@ -335,6 +318,7 @@ export default function Dialogs({ showStudioLink, onStudio, view, location, item
       <div className="account-actions">
         {!account.user && <button className="primary" onClick={() => onView({type: 'login', intent: 'account'})}>{text('Entrar ou criar conta')}</button>}
         {account.user && <button type="button" className="secondary" onClick={onEditProfile}>{text('Editar perfil')}</button>}
+        {account.user && <button type="button" className="secondary" onClick={() => onMessages()}>{text('Mensagens')}</button>}
         <button className="secondary" onClick={() => { onOrders(); close(); }}>{text('Meus pedidos')}</button>
         <button type="button" className="secondary" onClick={onSell}>{text(account.seller ? 'Painel do vendedor' : 'Abrir minha loja')}</button>
         {account.user && <button type="button" className="secondary" onClick={onSignOut}>{text('Sair da conta')}</button>}
@@ -348,7 +332,7 @@ export default function Dialogs({ showStudioLink, onStudio, view, location, item
       <p><strong>{account.seller?.shop?.name}</strong></p>
       <p>{text('Adicione uma foto e um preço para publicar sua primeira peça.')}</p>
       <div className="account-actions">
-        <button className="primary" type="button" onClick={() => onView({type: 'sell'})}>{text('Anunciar a primeira peça')}</button>
+        <button className="primary" type="button" onClick={() => onView({type: 'sell', owner: account.user?.id})}>{text('Anunciar a primeira peça')}</button>
         <button className="secondary" type="button" onClick={close}>{text('Ir para meus anúncios')}</button>
       </div>
     </>;
@@ -371,7 +355,8 @@ export default function Dialogs({ showStudioLink, onStudio, view, location, item
     const original = account.items.find(piece => piece.id === view.id);
     content = <ListingForm key={original.id} item={original} location={location} shop={account.seller?.shop} text={text} onEdit={onEdit} close={close} />;
   } else if (view?.type === 'checkout') {
-    content = <Checkout lines={cartLines} locale={locale} text={text} countryName={countryName} onOrder={onOrder} guest={view.guest} />;
+    content = <Checkout lines={cartLines} locale={locale} text={text} countryName={countryName} onOrder={onOrder}
+      currency={checkoutCurrency} onCurrency={onCurrency} guest={view.guest} />;
   } else if (view?.type === 'order-placed') {
     content = <>
       <h2 id="panel-title">{text('Pedido confirmado')}</h2>
@@ -382,6 +367,16 @@ export default function Dialogs({ showStudioLink, onStudio, view, location, item
     content = <>
       <h2 id="panel-title">{item.title}</h2>
       <ProductPhoto item={item} />
+      <div className="actions">
+        <button type="button" className="secondary" aria-label={text('Salvar') + ' ' + item.title}
+          aria-pressed={favorites.includes(item.id)} onClick={() => onFavorite(item.id)}>
+          <span aria-hidden="true">{favorites.includes(item.id) ? '♥' : '♡'}</span> {text('Salvar')}
+        </button>
+        {!item.legacy && <button type="button" className="secondary" onClick={() => onShare(item)}>{text('Compartilhar peça')}</button>}
+        {!item.legacy && !owned.has(item.id) && isMessageableStudio(studioKey(item)) &&
+          <button type="button" className="secondary" onClick={() => onMessages({studioId: studioKey(item), maker: item.maker,
+            listingId: item.id, title: item.title, currency: countries[item.country].currency})}>{text('Enviar mensagem')}</button>}
+      </div>
       <p className="meta">{text(item.category)} · {text('Envio de')} {item.city}</p>
       <p className="studio-story">{item.description}</p>
       <p className="price">{formatPrice(item, locale, currency)}

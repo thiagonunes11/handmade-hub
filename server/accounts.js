@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { firebaseGoogleIdentity, firebaseIdentity } from './firebase.js';
+import { credentialLock, mountPasswordReset } from './password-reset.js';
 import { countries } from '../src/catalog.js';
 
 const deriveKey = promisify(scrypt);
@@ -12,13 +13,19 @@ const tokenHash = token => createHash('sha256').update(token).digest('hex');
 const accounts = 'SELECT s.id, s.email, s.salt, s.hash, p.firebase_uid, COALESCE(p.can_sell, 1) AS can_sell ' +
   'FROM handmade.sellers AS s LEFT JOIN handmade.account_profiles AS p ON p.account_id = s.id';
 
+async function encryptPassword(password) {
+  const salt = randomBytes(16).toString('hex');
+  const hash = (await deriveKey(password, salt, 64)).toString('hex');
+  return {salt, hash};
+}
+
 function sessionToken(request) {
   const pair = request.headers.cookie?.split(';').map(value => value.trim()).find(value => value.startsWith(cookieName + '='));
   const token = pair?.slice(cookieName.length + 1);
   return token && /^[a-f0-9]{64}$/.test(token) ? token : null;
 }
 
-export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
+export function mountAccounts(app, db, env, sellerDetails, photos, studios, deliverPasswordReset) {
   const photoPattern = /^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
   // `photo` in a request: omitted keeps the current one, '' removes it, a data URL replaces it.
   const invalidPhoto = image => image !== undefined && image !== '' &&
@@ -94,15 +101,21 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
     next();
   }
 
-  async function signIn(request, response, account) {
+  async function signIn(request, response, account, verify) {
     const previous = sessionToken(request);
     const now = Date.now();
     const token = randomBytes(32).toString('hex');
-    await db.transaction(async tx => {
+    const error = await db.transaction(async tx => {
+      if (verify) {
+        await tx.lock([credentialLock(account.id)]);
+        const error = await verify(tx);
+        if (error) return error;
+      }
       if (previous) await tx.run('DELETE FROM handmade.sessions WHERE token = $1', [tokenHash(previous)]);
       await tx.run('DELETE FROM handmade.sessions WHERE expires <= $1', [now]);
       await tx.run('INSERT INTO handmade.sessions (token, seller_id, expires) VALUES ($1, $2, $3)', [tokenHash(token), account.id, now + sessionAge]);
     });
+    if (error) return response.status(error.status).json({error: error.error});
     response.cookie(cookieName, token, {...cookieOptions(request), maxAge: sessionAge});
     response.json(await session(account));
   }
@@ -129,6 +142,17 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
 
   app.get(['/account/session', '/seller/session'], async (request, response) => response.json(await session(request.account)));
 
+  mountPasswordReset(app, db, env, {
+    deliverPasswordReset,
+    encryptPassword,
+    findAccount: email => db.one(accounts + ' WHERE s.email = $1', [email]),
+    endSession: async (request, response, accountId) => {
+      const resetCurrent = request.account?.id === accountId;
+      if (resetCurrent) response.clearCookie(cookieName, cookieOptions(request));
+      response.json(await session(resetCurrent ? null : request.account));
+    },
+  });
+
   async function authenticate(request, response) {
     const registering = /\/register\/?$/i.test(request.path);
     const email = typeof request.body?.email === 'string' ? request.body.email.trim().toLowerCase() : '';
@@ -141,27 +165,35 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios) {
     let account = await db.one(accounts + ' WHERE s.email = $1', [email]);
     if (registering && account) return response.status(409).json({error: 'email_exists'});
 
-    if (firebaseKey && (!account || account.firebase_uid)) {
+    if (firebaseKey && account?.firebase_uid) {
+      return signIn(request, response, account, async () => {
+        const identity = await firebaseIdentity(firebaseKey, email, password, false)
+          .catch(() => ({error: 'auth_unavailable', status: 503}));
+        if (identity.error) return identity;
+        if (account.firebase_uid !== identity.id) return {error: 'invalid_login', status: 401};
+      });
+    }
+
+    if (firebaseKey && !account) {
       const identity = await firebaseIdentity(firebaseKey, email, password, registering)
         .catch(() => ({error: 'auth_unavailable', status: 503}));
       if (identity.error) return response.status(identity.status).json({error: identity.error});
-      if (account && account.firebase_uid !== identity.id) {
-        return response.status(401).json({error: 'invalid_login'});
-      }
-      if (!account) {
-        account = await createAccount(email, '', '', identity.id);
-        if (!account) account = await db.one(accounts + ' WHERE s.email = $1 AND p.firebase_uid = $2', [email, identity.id]);
-      }
+      account = await createAccount(email, '', '', identity.id);
+      if (!account) account = await db.one(accounts + ' WHERE s.email = $1 AND p.firebase_uid = $2', [email, identity.id]);
     } else if (registering) {
-      const salt = randomBytes(16).toString('hex');
-      const hash = await deriveKey(password, salt, 64);
-      account = await createAccount(email, salt, hash.toString('hex'), null);
+      const {salt, hash} = await encryptPassword(password);
+      account = await createAccount(email, salt, hash, null);
     } else {
       if (account?.firebase_uid) return response.status(503).json({error: 'auth_unavailable'});
       const hash = await deriveKey(password, account?.salt ?? 'handmade-invalid-email', 64);
       if (!account || !timingSafeEqual(hash, Buffer.from(account.hash, 'hex'))) {
         return response.status(401).json({error: 'invalid_login'});
       }
+      // A reset that won the lock invalidates a sign-in that checked the previous hash.
+      return signIn(request, response, account, async tx => {
+        const current = await tx.one('SELECT hash FROM handmade.sellers WHERE id = $1', [account.id]);
+        if (current?.hash !== account.hash) return {error: 'invalid_login', status: 401};
+      });
     }
     if (!account) return response.status(409).json({error: 'email_exists'});
     await signIn(request, response, account);
