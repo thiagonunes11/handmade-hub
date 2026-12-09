@@ -34,6 +34,15 @@ function AccountIcon() {
 
 const defaultFilters = {min: '', max: '', order: 'default'};
 const normalize = value => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+const favoriteChangeKey = id => storageKey + ':favorites:' + id;
+
+function lastFavoriteChange(id) {
+  try {
+    return localStorage.getItem(favoriteChangeKey(id));
+  } catch {
+    return null;
+  }
+}
 
 function MobilePreview({ text }) {
   return (
@@ -67,7 +76,7 @@ export default function App() {
   const checkSession = useRef(null);
   const signedInUser = useRef(null);
   const catalogRequest = useRef(null);
-  const publishedAt = useRef(0);
+  const [stockSnapshot, setStockSnapshot] = useState(null);
   const studioHeading = useRef(null);
   const pendingStudioFocus = useRef(false);
   const [location, setLocation] = useState({country: 'BR', city: ''});
@@ -102,22 +111,6 @@ export default function App() {
   const [favoriteReadAttempt, setFavoriteReadAttempt] = useState(0);
   const locale = demo.language ?? deviceLanguage;
   const text = message => translate(locale, message);
-
-  useEffect(() => {
-    const id = account.user?.id;
-    if (!id) return;
-    const controller = new AbortController();
-    getSocial('/favorites', id, controller.signal)
-      .then(({ids}) => {
-        if (!controller.signal.aborted && signedInUser.current === id) setAccountFavorites({id, ids});
-      })
-      .catch(() => {
-        if (!controller.signal.aborted && signedInUser.current === id) {
-          setNotice('Não foi possível sincronizar os favoritos.');
-        }
-      });
-    return () => controller.abort();
-  }, [account.user?.id, favoriteReadAttempt]);
 
   useEffect(() => {
     if (!reset) return;
@@ -162,7 +155,12 @@ export default function App() {
   useEffect(() => {
     // Another tab of this browser owns the latest saved state.
     function adopt(event) {
-      if (event.storageArea !== localStorage || event.key !== storageKey) return;
+      if (event.storageArea !== localStorage) return;
+      const owner = signedInUser.current;
+      if (owner && event.key === favoriteChangeKey(owner)) {
+        setFavoriteReadAttempt(attempt => attempt + 1);
+      }
+      if (event.key !== storageKey) return;
       const next = loadDemo();
       demoRef.current = next;
       setDemo(next);
@@ -181,7 +179,7 @@ export default function App() {
     try {
       const listings = await readWithRetry('/listings', signal);
       if (!signal.aborted) {
-        publishedAt.current = startedAt;
+        setStockSnapshot({listings, startedAt, signal});
         setPublished(listings);
         setCatalogStatus('ready');
       }
@@ -282,25 +280,51 @@ export default function App() {
   const countryName = code => countries[code].names[locales.indexOf(locale)];
   const marketItems = published ?? seed;
   const purchasable = new Set(marketItems.map(item => item.id));
-  const available = new Set(marketItems.filter(item => remainingStock(item) > 0).map(item => item.id));
+  const available = new Set(marketItems.filter(item => !item.shopVacation && remainingStock(item) > 0).map(item => item.id));
   const owned = new Set(account.items.map(item => item.id));
   const items = [...marketItems, ...demo.items.map(item => ({...item, legacy: true}))].map(item => itemCopy(item, locale));
   const favoriteIds = account.user ? [
     ...demo.favorites.filter(id => !items.some(item => item.id === id && item.shopId && !item.legacy)),
     ...(accountFavorites?.id === account.user.id ? accountFavorites.ids : []),
   ] : demo.favorites;
-  // A signed-in account is watched only once its saved pieces have loaded, so a partial list never ends the watch on a piece.
-  const watching = accountReady && published !== null && (!account.user || accountFavorites?.id === account.user.id);
-  const favoriteKey = favoriteIds.join('\n');
+  const localFavoriteKey = demo.favorites.join('\n');
   useEffect(() => {
-    if (!watching) return;
-    // Other tabs write the same saved state, so decide on a fresh read and save in the same tick, then show what was saved.
-    const current = loadFreshDemo(demoRef.current);
-    const watched = observeRestock(watchOf(current, watchOwner), favoriteIds, published, Date.now(), publishedAt.current);
-    if (!watched) return;
-    demoRef.current = current;
-    updateDemo(withWatch(current, watchOwner, watched));
-  }, [watching, published, watchOwner, favoriteKey]);
+    if (!accountReady) return;
+    const controller = new AbortController();
+    const session = sessionRevision.current;
+    const change = watchOwner && lastFavoriteChange(watchOwner);
+    const isCurrent = () => !controller.signal.aborted && signedInUser.current === watchOwner &&
+      sessionRevision.current === session && (!watchOwner || change === lastFavoriteChange(watchOwner));
+
+    function observe(ids) {
+      if (!stockSnapshot || stockSnapshot.signal.aborted || !isCurrent()) return;
+      const {listings, startedAt} = stockSnapshot;
+      // Read the shared state immediately before writing so notices already recorded in another tab survive.
+      const current = loadFreshDemo(demoRef.current);
+      const saved = watchOwner ? [
+        ...current.favorites.filter(id => !listings.some(item => item.id === id && item.shopId)),
+        ...ids,
+      ] : current.favorites;
+      const watched = observeRestock(watchOf(current, watchOwner), saved, listings, Date.now(), startedAt);
+      if (!watched) return;
+      demoRef.current = current;
+      updateDemo(withWatch(current, watchOwner, watched));
+    }
+
+    if (!watchOwner) {
+      observe([]);
+      return;
+    }
+    // A stock refresh can only create notices from favorites confirmed for that account.
+    getSocial('/favorites', watchOwner, controller.signal).then(({ids}) => {
+      if (!isCurrent()) return;
+      setAccountFavorites({id: watchOwner, ids});
+      observe(ids);
+    }).catch(() => {
+      if (isCurrent()) setNotice('Não foi possível sincronizar os favoritos.');
+    });
+    return () => controller.abort();
+  }, [accountReady, stockSnapshot, watchOwner, localFavoriteKey, favoriteReadAttempt]);
 
   // The bell also lives in the seller panel, whose dialogs list the shop's own pieces. A notice is about a piece
   // the person saved as a buyer, so "Ver peça" goes back to the buyer side and opens that piece there.
@@ -313,7 +337,7 @@ export default function App() {
     const current = watchOf(demoRef.current, owner);
     const seen = {...current.seen};
     delete seen[id];
-    return withWatch(demoRef.current, owner, {...current, seen, at: 0});
+    return withWatch(demoRef.current, owner, {...current, seen});
   }
 
   const cartLines = demo.cart.map(line => ({...line, item: items.find(item => item.id === line.id && !item.legacy)}));
@@ -430,7 +454,12 @@ export default function App() {
           const remaining = current.ids.filter(favorite => favorite !== id);
           return {id: accountId, ids: saved ? [...remaining, id] : remaining};
         });
+        demoRef.current = loadFreshDemo(demoRef.current);
         updateDemo(restartWatch(id, accountId));
+        try {
+          localStorage.setItem(favoriteChangeKey(accountId), Date.now() + ':' + Math.random());
+        } catch {}
+        setFavoriteReadAttempt(attempt => attempt + 1);
       } catch {
         if (sessionRevision.current === revision) {
           setNotice('Não foi possível sincronizar os favoritos.');
@@ -440,6 +469,7 @@ export default function App() {
       }
       return;
     }
+    demoRef.current = loadFreshDemo(demoRef.current);
     const current = demoRef.current.favorites;
     const saved = !current.includes(id);
     const favorites = saved ? [...current, id] : current.filter(favorite => favorite !== id);

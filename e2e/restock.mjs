@@ -53,7 +53,9 @@ async function sellerWith(t, title, fulfillment = {mode: 'ready', stock: 1}) {
   assert.equal(created.status(), 201);
   const item = await created.json();
   const patch = async changes => assert.equal((await seller.request.patch('/api/seller/listings/' + item.id, {data: changes})).status(), 200);
-  return {item, stock: availableStock => patch({availableStock}), pause: paused => patch({paused})};
+  const vacation = async vacation => assert.equal(
+    (await seller.request.patch('/api/seller/vacation', {data: {vacation}})).status(), 200);
+  return {item, stock: availableStock => patch({availableStock}), pause: paused => patch({paused}), vacation};
 }
 
 const heart = (page, title) => page.getByRole('button', {name: new RegExp('^(Salvar|Save|Guardar) ' + title + '$')});
@@ -66,6 +68,66 @@ const comeBack = async page => {
 const bell = (page, locale) => page.getByRole('button', {name: copy[locale].bell, exact: true});
 const unread = async page => (await page.locator('.notification-count:visible').allTextContents()).join();
 const stored = page => page.evaluate(() => JSON.parse(localStorage.getItem('handmade-hub-demo-v1')));
+
+test('desfavoritar numa aba interrompe o aviso de reposição em outra aba da mesma conta', async t => {
+  const title = 'Peça removida em outra aba';
+  const {item, stock} = await sellerWith(t, title);
+  const a = await openPage(t, 'pt-BR', 390);
+  const {user} = await (await a.request.post('/api/account/register', {
+    data: {email: randomUUID() + '@example.test', password: randomUUID()},
+  })).json();
+  assert.equal((await a.request.put('/api/listings/' + item.id + '/favorite', {data: {saved: true}})).status(), 200);
+  const b = await a.context().newPage();
+  for (const page of [a, b]) {
+    await page.goto('/?view=saved');
+    await heart(page, title).waitFor();
+  }
+  await stock(0);
+  await comeBack(a);
+  await a.waitForFunction(({owner, id}) => JSON.parse(localStorage.getItem('handmade-hub-demo-v1')).accountWatch[owner]?.seen[id] === 'out',
+    {owner: user.id, id: item.id});
+
+  await heart(b, title).click();
+  await heart(b, title).waitFor({state: 'detached'});
+  await heart(a, title).waitFor({state: 'detached'});
+  await stock(2);
+  const favorites = a.waitForResponse(response => response.url().endsWith('/api/favorites'));
+  await comeBack(a);
+  assert.deepEqual(await (await favorites).json(), {ids: []});
+  const saved = await stored(a);
+  assert.equal(saved.accountWatch[user.id].seen[item.id], undefined);
+  assert.deepEqual(saved.accountWatch[user.id].notifications, []);
+});
+
+test('a loja em férias adia o aviso e remove o atalho de um aviso antigo', async t => {
+  const title = 'Peça de uma loja em férias';
+  const {item, stock, vacation} = await sellerWith(t, title);
+  const buyer = await openPage(t, 'pt-BR', 390);
+  await buyer.goto('/');
+  await heart(buyer, title).click();
+  await stock(0);
+  await comeBack(buyer);
+  await buyer.waitForFunction(id => JSON.parse(localStorage.getItem('handmade-hub-demo-v1')).stockSeen[id] === 'out', item.id);
+
+  await vacation(true);
+  await stock(2);
+  const previous = (await stored(buyer)).stockSeenAt;
+  await comeBack(buyer);
+  await buyer.waitForFunction(at => JSON.parse(localStorage.getItem('handmade-hub-demo-v1')).stockSeenAt > at, previous);
+  assert.equal((await stored(buyer)).stockSeen[item.id], 'out');
+  assert.equal(await unread(buyer), '');
+  await vacation(false);
+  await comeBack(buyer);
+  await buyer.locator('.notification-count:visible').waitFor();
+  assert.equal(await unread(buyer), '1');
+
+  await vacation(true);
+  await comeBack(buyer);
+  await bell(buyer, 'pt-BR').click();
+  const notice = buyer.getByRole('listitem').filter({hasText: title});
+  await notice.getByText('Esta peça não está disponível no momento.').waitFor();
+  assert.equal(await notice.getByRole('button', {name: 'Ver peça'}).count(), 0);
+});
 
 for (const width of [1440, 390]) {
   for (const locale of ['pt-BR', 'en', 'es']) {

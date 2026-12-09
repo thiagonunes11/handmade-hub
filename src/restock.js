@@ -3,8 +3,7 @@ import { fulfillmentFor, remainingStock } from './commerce.js';
 const maxNotifications = 20;
 
 // `seen` maps a saved listing id to the last stock the browser confirmed for it: 'out' or 'in'.
-// A listing that is missing from a confirmed catalog keeps its last observation, so an absent or
-// paused piece is never read as sold out.
+// Missing listings and shops on vacation keep their last observation until they can be ordered again.
 // `at` is when the request behind the last accepted observation started. A response whose request started before
 // it is older than what the record already reflects, so it is ignored: a late "sold out" answer must not undo a
 // newer "back in stock" that another tab already stored. `startedAt` is that start time for `listings`.
@@ -14,7 +13,7 @@ export function observeRestock({seen, notifications, at = 0}, favorites, listing
   const added = [];
   for (const id of favorites) {
     const item = listings.find(listing => listing.id === id);
-    if (!item) {
+    if (!item || item.shopVacation) {
       if (seen[id]) next[id] = seen[id];
       continue;
     }

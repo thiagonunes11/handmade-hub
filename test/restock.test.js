@@ -41,6 +41,15 @@ test('peça sob encomenda nunca avisa e perde a observação anterior', () => {
   assert.deepEqual(observe(record({m: 'out'}), ['m'], [made('m')]), record({}));
 });
 
+test('reposição em modo férias espera a loja voltar a aceitar compras', () => {
+  const out = record({a: 'out'});
+  const vacation = observe(out, ['a'], [{...ready('a', 2), shopVacation: true}], 2);
+  assert.deepEqual(vacation, record({a: 'out'}, [], 2));
+  const available = observe(vacation, ['a'], [ready('a', 2)], 3);
+  assert.equal(available.seen.a, 'in');
+  assert.equal(unreadCount(available.notifications), 1);
+});
+
 test('peça que deixou de ser favorita encerra o monitoramento', () => {
   const out = record({a: 'out'});
   assert.deepEqual(observe(out, [], [ready('a', 5)]), record({}));
