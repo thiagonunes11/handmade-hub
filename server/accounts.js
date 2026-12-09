@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { firebaseGoogleIdentity, firebaseIdentity } from './firebase.js';
-import { credentialLock, mountPasswordReset } from './password-reset.js';
+import { credentialLock, firebaseCredentialVersion, mountPasswordReset } from './password-reset.js';
 import { countries } from '../src/catalog.js';
 
 const deriveKey = promisify(scrypt);
@@ -165,22 +165,29 @@ export function mountAccounts(app, db, env, sellerDetails, photos, studios, deli
     let account = await db.one(accounts + ' WHERE s.email = $1', [email]);
     if (registering && account) return response.status(409).json({error: 'email_exists'});
 
-    if (firebaseKey && account?.firebase_uid) {
-      return signIn(request, response, account, async () => {
-        const identity = await firebaseIdentity(firebaseKey, email, password, false)
-          .catch(() => ({error: 'auth_unavailable', status: 503}));
-        if (identity.error) return identity;
-        if (account.firebase_uid !== identity.id) return {error: 'invalid_login', status: 401};
-      });
-    }
-
-    if (firebaseKey && !account) {
+    if (firebaseKey && (account?.firebase_uid || !account)) {
+      const version = account ? await firebaseCredentialVersion(db, account.id) : null;
       const identity = await firebaseIdentity(firebaseKey, email, password, registering)
         .catch(() => ({error: 'auth_unavailable', status: 503}));
       if (identity.error) return response.status(identity.status).json({error: identity.error});
-      account = await createAccount(email, '', '', identity.id);
-      if (!account) account = await db.one(accounts + ' WHERE s.email = $1 AND p.firebase_uid = $2', [email, identity.id]);
-    } else if (registering) {
+      if (account && account.firebase_uid !== identity.id) {
+        return response.status(401).json({error: 'invalid_login'});
+      }
+      if (!account) {
+        account = await createAccount(email, '', '', identity.id) ??
+          await db.one(accounts + ' WHERE s.email = $1 AND p.firebase_uid = $2', [email, identity.id]);
+      }
+      if (!account) return response.status(409).json({error: 'email_exists'});
+      // A reset may complete while Firebase verifies the password. Check the version under
+      // the same lock the reset uses before issuing a session.
+      return signIn(request, response, account, async tx => {
+        if (await firebaseCredentialVersion(tx, account.id) !== version) {
+          return {error: 'invalid_login', status: 401};
+        }
+      });
+    }
+
+    if (registering) {
       const {salt, hash} = await encryptPassword(password);
       account = await createAccount(email, salt, hash, null);
     } else {

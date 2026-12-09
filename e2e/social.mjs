@@ -102,5 +102,17 @@ for (const row of [
     const {followers, listings} = await (await sellerContext.request.get('/api/seller/analytics')).json();
     assert.equal(followers, 1);
     assert.deepEqual(listings[item.id], {views: 1, favorites: 1});
+    if (locale === 'en') {
+      const guest = await browser.newPage({baseURL, locale});
+      t.after(() => guest.context().close());
+      await guest.addInitScript(() => Object.defineProperty(globalThis.crypto, 'randomUUID', {value: undefined}));
+      const errors = [];
+      guest.on('pageerror', error => errors.push(error.message));
+      await guest.goto('/?item=' + item.id);
+      const guestDialog = guest.getByRole('dialog');
+      await guestDialog.getByRole('heading', {name: listingName}).waitFor({timeout: 5000});
+      await guestDialog.getByRole('button', {name: 'Add to cart'}).click({timeout: 5000});
+      assert.deepEqual(errors, []);
+    }
   });
 }

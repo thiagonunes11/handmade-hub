@@ -11,6 +11,11 @@ const locales = new Set(['pt', 'pt-BR', 'en', 'es']);
 
 export const credentialLock = accountId => 'account:credentials:' + accountId;
 
+export async function firebaseCredentialVersion(client, accountId) {
+  const row = await client.one('SELECT version FROM handmade.firebase_credential_versions WHERE account_id = $1', [accountId]);
+  return row?.version ?? null;
+}
+
 function publicUrl(env) {
   const url = URL.parse(env.HANDMADE_PUBLIC_URL?.trim() ?? '');
   if (!url || url.username || url.password || url.search || url.hash) return null;
@@ -135,6 +140,8 @@ export function mountPasswordReset(app, db, env, {findAccount, encryptPassword, 
         await tx.lock([credentialLock(account.id)]);
         const confirmed = await firebasePasswordReset(firebaseKey, 'resetPassword', {oobCode: token, newPassword: password});
         if (!confirmed.response.ok) return confirmed.data.error?.message?.split(' : ')[0];
+        await tx.run('INSERT INTO handmade.firebase_credential_versions (account_id, version) VALUES ($1, $2) ' +
+          'ON CONFLICT (account_id) DO UPDATE SET version = excluded.version', [account.id, randomBytes(16).toString('hex')]);
         await tx.run('DELETE FROM handmade.sessions WHERE seller_id = $1', [account.id]);
         return 'ok';
       });

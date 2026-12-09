@@ -38,7 +38,7 @@ async function startApi(t, env = {}) {
     });
     return {status: response.status, cookie: response.headers.getSetCookie()[0]?.split(';')[0], data: await response.json()};
   }
-  return {request, file, mail};
+  return {request, file, mail, origin};
 }
 
 function resetToken(message) {
@@ -110,6 +110,7 @@ test('Firebase verifies the action code and resets the Firebase password before 
   let currentPassword = credentials.password;
   let sent = false;
   let used = false;
+  let delayedLogin;
   const originalFetch = globalThis.fetch;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const target = new URL(url);
@@ -118,7 +119,13 @@ test('Firebase verifies the action code and resets the Firebase password before 
     assert.equal(target.searchParams.get('key'), 'firebase-test-key');
     if (target.pathname.endsWith(':signUp')) return Response.json({localId: 'test-firebase-uid'});
     if (target.pathname.endsWith(':signInWithPassword')) {
-      if (body.password === currentPassword) return Response.json({localId: 'test-firebase-uid'});
+      if (body.password === currentPassword) {
+        if (delayedLogin) {
+          delayedLogin.started.resolve();
+          await delayedLogin.release.promise;
+        }
+        return Response.json({localId: 'test-firebase-uid'});
+      }
       return Response.json({error: {message: 'INVALID_LOGIN_CREDENTIALS'}}, {status: 400});
     }
     if (target.pathname.endsWith(':sendOobCode')) {
@@ -137,7 +144,7 @@ test('Firebase verifies the action code and resets the Firebase password before 
     }
     return Response.json({requestType: 'PASSWORD_RESET', email: credentials.email});
   });
-  const {request, mail} = await startApi(t, {FIREBASE_API_KEY: 'firebase-test-key'});
+  const {request, mail, origin} = await startApi(t, {FIREBASE_API_KEY: 'firebase-test-key'});
   const registered = await request('register', credentials);
   const signedIn = await request('login', credentials);
   assert.equal(registered.status, 200);
@@ -149,7 +156,21 @@ test('Firebase verifies the action code and resets the Firebase password before 
   const draft = {password: 'new-password', provider: 'firebase'};
   assert.equal((await request('password-reset/complete', {...draft, token: 'different-invalid-code'})).status, 400);
   assert.equal((await request('session', undefined, registered.cookie)).data.user.email, credentials.email);
-  assert.equal((await request('password-reset/complete', {...draft, token: firebaseCode})).status, 200);
+  delayedLogin = {started: Promise.withResolvers(), release: Promise.withResolvers()};
+  const pendingLogin = request('login', credentials);
+  try {
+    await delayedLogin.started.promise;
+    const catalog = await fetch(origin + '/api/listings', {signal: AbortSignal.timeout(2000)});
+    assert.equal(catalog.status, 200);
+    assert.ok(Array.isArray(await catalog.json()));
+    assert.equal((await request('password-reset/complete', {...draft, token: firebaseCode})).status, 200);
+  } finally {
+    delayedLogin.release.resolve();
+  }
+  const oldLogin = await pendingLogin;
+  delayedLogin = null;
+  assert.equal(oldLogin.status, 401);
+  assert.equal(oldLogin.cookie, undefined);
   assert.equal((await request('password-reset/complete', {...draft, token: firebaseCode})).status, 400);
   assert.equal((await request('session', undefined, registered.cookie)).data.user, null);
   assert.equal((await request('session', undefined, signedIn.cookie)).data.user, null);

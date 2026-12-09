@@ -45,6 +45,7 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 - A confirmação de recebimento pelo comprador credita o valor de cada peça uma vez na carteira demonstrativa do vendedor. Compras de visitante usam o comprovante guardado no navegador. Valores da carteira ficam agrupados pela moeda original.
 - **Esqueci minha senha** está disponível na tela de entrada para senhas locais e Firebase. O [README](../README.md#recuperação-de-senha) descreve a configuração de e-mail e dos links de redefinição em produção.
 - A verificação local usa SQLite isolado. No Chromium, os novos fluxos de mensagens, recuperação de senha e moeda de exibição foram conferidos em português, inglês e espanhol, em tamanhos de celular e desktop. A recuperação usou entrega de e-mail simulada.
+- Durante o login, a validação remota do Firebase permite que o catálogo continue respondendo. Se uma redefinição concluir enquanto a validação aguarda, a API recusa a sessão iniciada com a senha anterior. O teste de navegador também abre o detalhe e adiciona a peça ao carrinho com a geração de UUIDs indisponível.
 
 ## Infraestrutura e publicação
 

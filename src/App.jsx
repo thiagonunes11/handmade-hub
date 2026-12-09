@@ -313,12 +313,16 @@ export default function App() {
   useEffect(() => {
     if (!accountReady || view?.type !== 'product' || !published?.some(item => item.id === view.id && item.shopId)) return;
     if (!visitor.current) {
-      visitor.current = crypto.randomUUID();
       try {
-        const saved = localStorage.getItem('handmade-hub-visitor');
-        if (saved) visitor.current = saved;
-        else localStorage.setItem('handmade-hub-visitor', visitor.current);
+        visitor.current = localStorage.getItem('handmade-hub-visitor');
       } catch {}
+      if (!visitor.current) {
+        if (typeof globalThis.crypto?.randomUUID !== 'function') return;
+        visitor.current = globalThis.crypto.randomUUID();
+        try {
+          localStorage.setItem('handmade-hub-visitor', visitor.current);
+        } catch {}
+      }
     }
     requestApi('/listings/' + encodeURIComponent(view.id) + '/view', {visitorId: visitor.current}).catch(() => {});
   }, [accountReady, view?.type, view?.id, published]);
