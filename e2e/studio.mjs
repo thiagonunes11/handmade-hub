@@ -13,6 +13,50 @@ import { createApi } from '../server/api.js';
 let directory, api, server, browser, origin;
 const studio = '/?view=studio&studio=maker-BR-Trama%20Carioca';
 
+test('o coração e o link compartilhável funcionam no detalhe da peça', async t => {
+  const page = await openPage(t, 'pt-BR', 390);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', {value: async data => { window.sharedListing = data; }});
+  });
+  await page.goto('/');
+  const item = 'Bolsa pequena Arpoador';
+  await page.locator('.item-open').filter({hasText: item}).click();
+  const dialog = page.getByRole('dialog');
+  const save = dialog.getByRole('button', {name: 'Salvar ' + item});
+  await save.click();
+  assert.equal(await save.getAttribute('aria-pressed'), 'true');
+  await dialog.getByRole('button', {name: 'Compartilhar peça'}).click();
+  const shared = await page.evaluate(() => window.sharedListing);
+  assert.equal(shared.title, item);
+  const recipient = await openPage(t, 'en', 1440);
+  await recipient.goto(shared.url);
+  await recipient.getByRole('dialog').getByRole('heading', {name: 'Arpoador Crochet Pouch'}).waitFor();
+  await recipient.getByRole('dialog').getByRole('button', {name: 'Close', exact: true}).click();
+  await recipient.waitForURL(url => !url.searchParams.has('item'));
+  await dialog.getByRole('button', {name: 'Fechar', exact: true}).click();
+  await page.getByRole('button', {name: 'Salvos'}).click();
+  await page.locator('.item-open').filter({hasText: item}).waitFor();
+});
+
+test('criar conta abre o catálogo e Vender abre o cadastro curto da loja', async t => {
+  const page = await openPage(t, 'pt-BR', 390, {'X-Forwarded-For': '203.0.113.46'});
+  await page.goto('/?view=account');
+  await page.getByRole('button', {name: 'Criar conta'}).click();
+  await page.getByLabel('E-mail').fill(randomUUID() + '@example.test');
+  await page.getByLabel('Senha', {exact: true}).fill(randomUUID());
+  await page.getByRole('button', {name: 'Criar conta'}).click();
+  await page.getByRole('searchbox').waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('view'), null);
+  await page.getByRole('button', {name: 'Vender', exact: true}).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Nome da loja').fill('Ateliê de um passo');
+  await dialog.getByLabel('Vou vender peças feitas por mim.').check();
+  await dialog.getByRole('button', {name: 'Abrir loja', exact: true}).click();
+  await dialog.getByRole('heading', {name: 'Sua loja está aberta'}).waitFor();
+  await dialog.getByRole('button', {name: 'Anunciar a primeira peça'}).click();
+  assert.equal(await dialog.getByLabel('Quantidade em estoque').inputValue(), '1');
+});
+
 before(async () => {
   directory = await mkdtemp(join(tmpdir(), 'handmade-studio-'));
   api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: join(directory, 'test.sqlite'), HANDMADE_TRUST_PROXY: '1'});

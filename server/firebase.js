@@ -1,13 +1,17 @@
-async function firebaseRequest(apiKey, operation, body) {
+async function firebaseRequest(apiKey, operation, body, locale, timeout = 8_000) {
   const url = new URL('https://identitytoolkit.googleapis.com/v1/accounts:' + operation);
   url.searchParams.set('key', apiKey);
   const response = await fetch(url, {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: {'Content-Type': 'application/json', ...(locale && {'X-Firebase-Locale': locale})},
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(8_000),
+    signal: AbortSignal.timeout(timeout),
   });
   return {response, data: await response.json()};
+}
+
+export function firebasePasswordReset(apiKey, operation, body, locale, timeout) {
+  return firebaseRequest(apiKey, operation, body, locale, timeout);
 }
 
 export async function firebaseIdentity(apiKey, email, password, registering) {

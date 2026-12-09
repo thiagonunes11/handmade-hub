@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "import:demo": "node server/import-demo-catalog.js",
     "test": "node --test",
-    "test:e2e": "node --test e2e/studio.mjs"
+    "test:e2e": "node --test e2e/*.mjs"
   },
   "dependencies": {
     "@firebase/app": "^0.16.7",

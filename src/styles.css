@@ -38,6 +38,13 @@ a { color: inherit; }
 .brand > span:last-child, .brand-mark { color: var(--blue); }
 .brand-mark { display: inline-block; margin-right: .22em; }
 .top-tools { grid-area: tools; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.social-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.social-studios { margin-block: 1rem; }
+.social-message-list { display: grid; gap: 8px; max-height: min(42vh, 28rem); overflow: auto; list-style: none; padding: 4px 0; }
+.social-message { border: 1px solid var(--line); padding: 10px 12px; overflow-wrap: anywhere; }
+.social-message[data-mine] { margin-inline-start: 1rem; border-inline-start: 3px solid var(--blue); }
+.social-message p { white-space: pre-wrap; margin-block: 5px; }
+.seller-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px; margin-block: 16px; }
 .top--seller .top-inner { grid-template-columns: minmax(0,1fr) auto; grid-template-areas: "brand tools"; }
 .buyer-tab[aria-pressed="true"] { color: var(--blue); font-weight: 800; }
 .account-launch { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; text-decoration: none; }

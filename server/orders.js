@@ -6,6 +6,13 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const tokenPattern = /^[a-f0-9]{64}$/i;
 const hash = value => createHash('sha256').update(value).digest('hex');
 
+const orderToken = request => (request.get('authorization') ?? '').match(/^Bearer ([a-f0-9]{64})$/i)?.[1];
+
+function canAccessOrder(row, accountId, token) {
+  if (!row) return false;
+  return row.account_id ? row.account_id === accountId : Boolean(token && row.token === hash(token));
+}
+
 function validatedText(value, max) {
   return typeof value === 'string' && value.trim() && value.trim().length <= max ? value.trim() : null;
 }
@@ -51,11 +58,18 @@ export function createOrders(db, demoCatalog) {
     'LEFT JOIN handmade.buyer_orders AS b ON b.order_id = o.id WHERE o.id = $1';
 
   async function summary(row, client = db) {
-    const lines = await client.all('SELECT payload, shipped FROM handmade.order_lines WHERE order_id = $1', [row.id]);
+    const lines = await client.all(
+      'SELECT li.payload, li.shipped, li.seller_id, r.line_id AS receipt FROM handmade.order_lines AS li ' +
+      'LEFT JOIN handmade.order_receipts AS r ON r.line_id = li.id WHERE li.order_id = $1', [row.id],
+    );
     const {deliveryMethod = 'delivery', ...order} = JSON.parse(row.payload);
     return {
       ...order, id: row.id, deliveryMethod,
-      items: lines.map(line => ({...JSON.parse(line.payload), ...lineStatus(line, deliveryMethod)})),
+      items: lines.map(line => ({
+        ...JSON.parse(line.payload), ...lineStatus(line, deliveryMethod),
+        received: Boolean(line.receipt),
+        canConfirmReceipt: Boolean(line.seller_id && line.shipped && !line.receipt),
+      })),
     };
   }
 
@@ -69,9 +83,22 @@ export function createOrders(db, demoCatalog) {
         }
         return {order: {...await summary(existing, tx), accountOrder: Boolean(existing.account_id)}};
       }
+      const requestedRows = await Promise.all(draft.items.map(item =>
+        tx.one('SELECT id, seller_id, payload FROM handmade.listings WHERE id = $1', [item.id]),
+      ));
+      const sellers = [...new Set(requestedRows.flatMap(row => row ? [row.seller_id] : []))];
+      if (sellers.length) {
+        await tx.lock(sellers.map(seller => 'shop:' + seller));
+        for (const seller of sellers) {
+          if (await tx.one('SELECT 1 FROM handmade.shop_vacations WHERE account_id = $1', [seller])) {
+            return {error: 'shop_on_vacation', status: 409};
+          }
+        }
+      }
+
       const lines = [];
-      for (const requested of draft.items) {
-        const row = await tx.one('SELECT id, seller_id, payload FROM handmade.listings WHERE id = $1', [requested.id]);
+      for (const [index, requested] of draft.items.entries()) {
+        const row = requestedRows[index];
         const item = row ? {...JSON.parse(row.payload), id: row.id} : await demoCatalog.find(tx, requested.id);
         const seller = row?.seller_id ?? null;
         if (!item || item.paused || item.country !== draft.country) return {error: 'checkout_unavailable', status: 409};
@@ -128,17 +155,52 @@ export function createOrders(db, demoCatalog) {
 
   async function forSeller(sellerId) {
     const lines = await db.all(
-      'SELECT li.id, li.order_id, li.payload, li.shipped, o.payload AS order_payload FROM handmade.order_lines AS li ' +
-      'JOIN handmade.orders AS o ON o.id = li.order_id WHERE li.seller_id = $1 ORDER BY o.created DESC',
+      'SELECT li.id, li.order_id, li.payload, li.shipped, o.payload AS order_payload, r.line_id AS receipt ' +
+      'FROM handmade.order_lines AS li JOIN handmade.orders AS o ON o.id = li.order_id ' +
+      'LEFT JOIN handmade.order_receipts AS r ON r.line_id = li.id WHERE li.seller_id = $1 ORDER BY o.created DESC',
       [sellerId],
     );
     return lines.map(row => {
       const {address, country, currency, created, deliveryMethod = 'delivery', pickupContact} = JSON.parse(row.order_payload);
       return {
         ...JSON.parse(row.payload), id: row.id, orderId: row.order_id, ...lineStatus(row, deliveryMethod),
+        received: Boolean(row.receipt),
         delivery: {method: deliveryMethod, address, pickupContact, country, currency, created},
       };
     });
+  }
+
+  async function walletForSeller(sellerId) {
+    const lines = await db.all(
+      'SELECT li.quantity, li.payload, o.payload AS order_payload FROM handmade.order_receipts AS r ' +
+      'JOIN handmade.order_lines AS li ON li.id = r.line_id JOIN handmade.orders AS o ON o.id = li.order_id ' +
+      'WHERE li.seller_id = $1', [sellerId],
+    );
+    const balances = new Map();
+    for (const line of lines) {
+      const {currency} = JSON.parse(line.order_payload);
+      const {unitCents} = JSON.parse(line.payload);
+      balances.set(currency, (balances.get(currency) ?? 0) + unitCents * line.quantity);
+    }
+    return [...balances].sort(([first], [second]) => first.localeCompare(second))
+      .map(([currency, balanceCents]) => ({currency, balanceCents}));
+  }
+
+  async function confirmReceipt(request, response) {
+    const token = orderToken(request);
+    if (!request.account && !token) return response.status(401).json({error: 'account_login_required'});
+    const result = await db.transaction(async tx => {
+      const order = await tx.one(findOrder, [request.params.id]);
+      if (!canAccessOrder(order, request.account?.id, token)) return {status: 404, error: 'order_unavailable'};
+      const line = await tx.one(
+        'SELECT id FROM handmade.order_lines WHERE order_id = $1 AND listing_id = $2 AND shipped = 1 AND seller_id IS NOT NULL',
+        [order.id, request.params.itemId],
+      );
+      if (!line) return {status: 409, error: 'receipt_unavailable'};
+      await tx.run('INSERT INTO handmade.order_receipts (line_id) VALUES ($1) ON CONFLICT (line_id) DO NOTHING', [line.id]);
+      return {order: await summary(order, tx)};
+    });
+    return result.error ? response.status(result.status).json({error: result.error}) : response.json(result.order);
   }
 
   function completeFor(method) {
@@ -170,6 +232,7 @@ export function createOrders(db, demoCatalog) {
       });
     },
     forSeller,
+    walletForSeller,
     mount(app) {
       app.post('/orders', async (request, response) => {
         const draft = readDraft(request.body);
@@ -191,12 +254,12 @@ export function createOrders(db, demoCatalog) {
         response.json(await Promise.all(rows.map(row => summary(row))));
       });
       app.get('/orders/:id', async (request, response) => {
-        const token = (request.get('authorization') ?? '').match(/^Bearer ([a-f0-9]{64})$/i)?.[1];
+        const token = orderToken(request);
         const row = token || request.account ? await db.one(findOrder, [request.params.id]) : null;
-        const allowed = row?.account_id ? row.account_id === request.account?.id : token && row?.token === hash(token);
-        if (!allowed) return response.status(404).json({error: 'order_unavailable'});
+        if (!canAccessOrder(row, request.account?.id, token)) return response.status(404).json({error: 'order_unavailable'});
         response.json(await summary(row));
       });
+      app.post('/orders/:id/items/:itemId/receive', confirmReceipt);
       app.post('/seller/order-items/:id/ship', completeFor('delivery'));
       app.post('/seller/order-items/:id/pickup', completeFor('pickup'));
     },

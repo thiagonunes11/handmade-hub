@@ -15,7 +15,8 @@ export function mountReviews(app, db, demoCatalog, shopFor, photos, studios) {
       const sellerId = found.account_id;
       const shop = await shopFor(sellerId);
       if (shop) {
-        profile = {maker: shop.name, story: shop.story, city: shop.city, country: shop.country};
+        profile = {maker: shop.name, story: shop.story, city: shop.city, country: shop.country,
+          ...(shop.vacation && {vacation: true})};
       } else {
         const row = await db.one('SELECT payload FROM handmade.listings WHERE seller_id = $1 ORDER BY created DESC, id LIMIT 1', [sellerId]);
         if (row) {

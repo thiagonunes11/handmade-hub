@@ -44,7 +44,7 @@ function ProfileForm({profile, text, onSave, onCancel}) {
   );
 }
 
-export default function AccountPage({account, ready, editing, text, onAuthenticate, onGoogle, onOrders, onSell, onSignOut, onEditProfile, onSaveProfile}) {
+export default function AccountPage({account, ready, editing, text, onAuthenticate, onGoogle, onOrders, onSell, onSignOut, onEditProfile, onSaveProfile, onMessages, onFollowing}) {
   const section = useRef(null);
 
   useEffect(() => {
@@ -79,6 +79,8 @@ export default function AccountPage({account, ready, editing, text, onAuthentica
               <strong>{text('Meus pedidos')}</strong>
               <span>{text('Acompanhe suas compras.')}</span>
             </button>
+            <button type="button" className="secondary" onClick={onMessages}><strong>{text('Mensagens')}</strong></button>
+            <button type="button" className="secondary" onClick={onFollowing}><strong>{text('Ateliês que sigo')}</strong></button>
             <button type="button" className="secondary" onClick={onSell}>
               <strong>{text(account.seller ? 'Painel do vendedor' : 'Abrir minha loja')}</strong>
               <span>{text(account.seller ? 'Gerencie seus anúncios e vendas.' : 'Cadastre seu ateliê e publique suas peças.')}</span>

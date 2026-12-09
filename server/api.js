@@ -2,6 +2,7 @@ import express from 'express';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mountReviews } from './reviews.js';
 import { mountAccounts } from './accounts.js';
+import { mountSocial } from './social.js';
 import { categories, countries } from '../src/catalog.js';
 import { fulfillmentFor, isPickupLocation } from '../src/commerce.js';
 import { openDemoCatalog } from './demoCatalog.js';
@@ -98,7 +99,7 @@ function editListing(item, patch) {
   return updated;
 }
 
-export async function createApi(env = process.env) {
+export async function createApi(env = process.env, {deliverPasswordReset} = {}) {
   const mode = env.HANDMADE_BACKEND || 'sqlite';
   if (mode !== 'supabase' && mode !== 'sqlite') throw new Error('HANDMADE_BACKEND deve ser sqlite ou supabase.');
   if (mode === 'supabase') {
@@ -117,9 +118,12 @@ export async function createApi(env = process.env) {
   const demoCatalog = openDemoCatalog(db, mode);
   const orders = createOrders(db, demoCatalog);
   const listings = 'SELECT l.id, l.payload, l.seller_id, s.account_id AS shop_id, s.name AS shop_name, s.story AS shop_story, ' +
-    's.city AS shop_city, s.country AS shop_country, p.handle FROM handmade.listings AS l ' +
+    's.city AS shop_city, s.country AS shop_country, p.handle, ' +
+    'EXISTS (SELECT 1 FROM handmade.shop_vacations v WHERE v.account_id = l.seller_id) AS shop_vacation FROM handmade.listings AS l ' +
     'LEFT JOIN handmade.shops AS s ON s.account_id = l.seller_id LEFT JOIN handmade.studio_profiles AS p ON p.account_id = l.seller_id';
-  const shopFor = id => db.one('SELECT name, country, city, story FROM handmade.shops WHERE account_id = $1', [id]);
+  const shopFor = id => db.one('SELECT s.name, s.country, s.city, s.story, ' +
+    'EXISTS (SELECT 1 FROM handmade.shop_vacations v WHERE v.account_id = s.account_id) AS vacation ' +
+    'FROM handmade.shops s WHERE s.account_id = $1', [id]);
   // Every seller gets a random public handle, so studio links and listings never carry the account id.
   const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
   const studios = {
@@ -171,6 +175,7 @@ export async function createApi(env = process.env) {
   }
   const listing = row => {
     const item = {...JSON.parse(row.payload), id: row.id, shopId: row.handle};
+    if (row.shop_vacation) item.shopVacation = true;
     if (row.shop_id) {
       item.maker = row.shop_name;
       item.story = row.shop_story;
@@ -181,13 +186,15 @@ export async function createApi(env = process.env) {
   };
 
   async function sellerDetails(seller) {
-    const [rows, sellerOrders, shop, studio] = await Promise.all([
+    const [rows, sellerOrders, shop, studio, wallet] = await Promise.all([
       db.all(listings + ' WHERE l.seller_id = $1 ORDER BY l.created DESC', [seller.id]),
       orders.forSeller(seller.id),
       shopFor(seller.id),
       studios.byAccount(seller.id),
+      orders.walletForSeller(seller.id),
     ]);
-    return {shop: shop ? {...shop, handle: studio?.handle, photo: photos.url(studio?.photo)} : null, items: await orders.withAvailability(rows.map(listing)), orders: sellerOrders};
+    return {shop: shop ? {...shop, vacation: Boolean(shop.vacation), handle: studio?.handle, photo: photos.url(studio?.photo)} : null,
+      items: await orders.withAvailability(rows.map(listing)), orders: sellerOrders, wallet};
   }
 
   const app = express();
@@ -220,11 +227,28 @@ export async function createApi(env = process.env) {
         .catch(error => console.error('Handmade Hub: falha ao apagar a foto ' + stored + '.', error.message));
     },
   };
-  mountAccounts(app, db, env, sellerDetails, photos, studios);
+  mountAccounts(app, db, env, sellerDetails, photos, studios, deliverPasswordReset);
+  mountSocial(app, db, {listings, listing, orders, demoCatalog});
 
   app.get('/listings', async (request, response) => {
     const [rows, examples] = await Promise.all([db.all(listings + ' ORDER BY l.created DESC'), demoCatalog.list()]);
     response.json(await orders.withAvailability([...rows.map(listing).filter(item => !item.paused), ...examples]));
+  });
+
+  app.patch('/seller/vacation', async (request, response) => {
+    if (!request.seller) return response.status(401).json({error: 'seller_login_required'});
+    const {vacation} = request.body ?? {};
+    if (typeof vacation !== 'boolean') return response.status(400).json({error: 'invalid_shop'});
+    const id = request.seller.id;
+    const exists = await db.transaction(async tx => {
+      await tx.lock(['shop:' + id]);
+      if (!await tx.one('SELECT 1 FROM handmade.shops WHERE account_id = $1', [id])) return false;
+      await tx.run(vacation
+        ? 'INSERT INTO handmade.shop_vacations (account_id) VALUES ($1) ON CONFLICT (account_id) DO NOTHING'
+        : 'DELETE FROM handmade.shop_vacations WHERE account_id = $1', [id]);
+      return true;
+    });
+    return exists ? response.json({vacation}) : response.status(404).json({error: 'invalid_shop'});
   });
 
   app.patch('/seller/listings/:id', async (request, response) => {
@@ -290,7 +314,7 @@ export async function createApi(env = process.env) {
       throw error;
     }
     const availableStock = item.fulfillment.mode === 'ready' ? item.fulfillment.stock : null;
-    const shopInfo = shop ? {shopCity: shop.city, shopCountry: shop.country} : {};
+    const shopInfo = shop ? {shopCity: shop.city, shopCountry: shop.country, ...(shop.vacation && {shopVacation: true})} : {};
     response.status(201).json(images.resolve({...item, ...shopInfo, shopId: handle, availableStock}));
   });
 

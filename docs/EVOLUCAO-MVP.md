@@ -14,7 +14,7 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 | Botão de prévia mobile visível na interface | O botão saiu. A simulação de 390 px continua disponível em `?view=mobile` para desenvolvimento. |
 | Idioma inicial fixo | A interface detecta o idioma preferido do navegador e permite escolher português, inglês ou espanhol. A seleção manual é persistida. |
 | Localização por bairro e exemplos com pouca identidade regional | A busca passou a usar país e cidade. As imagens e peças de exemplo representam mercados do Brasil, de Portugal, do México, dos Estados Unidos e do Canadá. No Brasil, o catálogo de demonstração contempla João Pessoa e Rio de Janeiro. |
-| Preços difíceis de comparar entre mercados | O seletor muda a moeda de exibição. Anúncio, checkout e pedido preservam a moeda original. O câmbio exibido usa taxas de demonstração. |
+| Preços difíceis de comparar entre mercados | O seletor muda a moeda de exibição no catálogo, no carrinho e no checkout. O pedido é registrado na moeda original. O câmbio exibido usa taxas de demonstração. |
 
 ## Compra, conta e loja
 
@@ -24,8 +24,8 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 | Produtos prontos e sob encomenda precisavam de regras próprias | Pronta entrega tem estoque e baixa na confirmação. Sob encomenda tem prazo em dias úteis e personalização opcional com taxa por peça. |
 | A troca de perfil na interface permitia confundir comprador e vendedor | O comprador pode navegar e comprar como visitante. Publicar, consultar vendas e marcar envio exigem permissão verificada pela API. |
 | Compradores só viam os pedidos guardados no próprio navegador | Compras feitas com sessão são associadas à conta e aparecem em outros dispositivos após o login. Pedidos de visitante continuam acessíveis com a referência guardada naquele navegador. |
-| O fluxo de vendedor terminava em uma simples ativação | A abertura da loja agora pede nome público, país, cidade e história opcional. A revisão inclui a confirmação de que as peças são feitas pela pessoa, seguida do primeiro anúncio. O servidor bloqueia nomes duplicados e o painel permite editar a loja. |
-| O botão Sell competia com a compra na home | A entrada para vender foi movida para a conta. O titular encontra **Abrir minha loja** ou **Painel do vendedor** de acordo com a permissão da conta. |
+| O fluxo de vendedor terminava em uma simples ativação | A abertura da loja pede nome público, país, cidade, história opcional e a confirmação de que as peças são feitas pela pessoa. Após abrir a loja, o vendedor pode publicar o primeiro anúncio. O servidor bloqueia nomes duplicados e o painel permite editar a loja. |
+| Quem chega para vender precisa de um caminho direto | O catálogo oferece o botão **Vender**. Em Minha conta, o titular encontra **Abrir minha loja** ou **Painel do vendedor** de acordo com a permissão da conta. |
 | No desktop, Minha conta abria um menu antes de oferecer login | O cabeçalho abre `?view=account`. Visitantes veem o formulário na própria página. Depois do login, a página apresenta pedidos, loja e saída. No celular, o botão Conta continua abrindo o menu existente. |
 | O botão de Google parecia uma ação genérica do aplicativo | O login recebeu fundo branco, contorno cinza e o ícone oficial do Google. O mesmo botão é usado na página de conta e nos diálogos de autenticação. |
 | Sessões, pedidos e cadastro precisavam usar a identidade do Firebase | Contas novas usam Firebase quando configurado. A API converte uma identidade Firebase validada em sessão do app e conserva as contas existentes com senha local. Supabase continua responsável por lojas e pedidos. |
@@ -36,6 +36,17 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 - O painel edita título, preço na moeda original, categoria, descrição e, em peças sob encomenda, prazo e taxa de personalização. A reposição define o estoque disponível somando as unidades já vendidas ao novo saldo desejado, na mesma transação e com o mesmo lock usado pelo checkout. A pausa conserva o anúncio no painel e o retira do catálogo e da compra até a reativação.
 - A retirada combinada é habilitada por anúncio de João Pessoa, com instruções breves. O checkout oferece a opção quando todos os itens permitem retirada. Nesse caso, coleta nome e telefone, calcula frete zero no servidor e conserva as instruções de cada peça no pedido. A conclusão de cada retirada é registrada pelo vendedor responsável e aparece no histórico do comprador.
 - A API exige sessão e propriedade para alterar anúncios e pedidos recebidos. A verificação de origem cobre `POST`, `PATCH`, `PUT` e `DELETE`. Os novos campos usam os dados existentes, com anúncios legados ativos e sem retirada e pedidos legados tratados como entrega.
+
+## Feedback de Diana
+
+- Entrar ou criar conta abre o catálogo quando a ação parte de Minha conta. O atalho **Vender** leva à abertura da loja em uma tela ou ao painel de quem já vende. O formulário de anúncio concentra foto, título, descrição, preço e disponibilidade, com estoque inicial de uma unidade para pronta entrega.
+- O detalhe da peça ganhou ações de salvar e compartilhar. Compradores podem seguir ateliês e ver publicações recentes em **Ateliês que sigo**, em uma página independente da busca. A caixa de mensagens recebe conversas do ateliê e da peça, propostas de preço e pedidos de personalização. Propostas aceitas ficam registradas na conversa.
+- Carrinho e checkout exibem a moeda selecionada, com os valores originais indicados. O painel do vendedor exibe seguidores, visualizações e favoritos de contas. O modo férias mantém a vitrine pública e suspende novas compras de toda a loja.
+- A confirmação de recebimento pelo comprador credita o valor de cada peça uma vez na carteira demonstrativa do vendedor. Compras de visitante usam o comprovante guardado no navegador. Valores da carteira ficam agrupados pela moeda original.
+- **Esqueci minha senha** está disponível na tela de entrada para senhas locais e Firebase. O [README](../README.md#recuperação-de-senha) descreve a configuração de e-mail e dos links de redefinição em produção.
+- A verificação local usa SQLite isolado. No Chromium, os novos fluxos de mensagens, recuperação de senha e moeda de exibição foram conferidos em português, inglês e espanhol, em tamanhos de celular e desktop. A recuperação usou entrega de e-mail simulada.
+- Durante o login, a validação remota do Firebase permite que o catálogo continue respondendo. Se uma redefinição concluir enquanto a validação aguarda, a API recusa a sessão iniciada com a senha anterior. O teste de navegador também abre o detalhe e adiciona a peça ao carrinho com a geração de UUIDs indisponível.
+- A API encerra as sessões do Handmade Hub antes de confirmar a nova senha no Firebase. Uma falha após a confirmação mantém essas sessões encerradas. Novos logins voltam a ser aceitos quando a operação termina ou o bloqueio expira. No Chromium, reabrir uma conversa preservou o identificador do reenvio e conciliou o histórico com uma resposta atrasada. A troca de conta no mesmo navegador carregou os favoritos da conta ativa.
 
 ## Infraestrutura e publicação
 

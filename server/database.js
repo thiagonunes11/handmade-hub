@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { socialSchema } from './social.js';
 
 const schema = [
   'CREATE TABLE IF NOT EXISTS handmade.sellers (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, salt TEXT NOT NULL, hash TEXT NOT NULL)',
@@ -28,6 +29,13 @@ const schema = [
   'CREATE TABLE IF NOT EXISTS handmade.orders (id TEXT PRIMARY KEY, token TEXT NOT NULL, payload TEXT NOT NULL, created BIGINT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS handmade.order_lines (id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES handmade.orders(id), listing_id TEXT NOT NULL, seller_id TEXT REFERENCES handmade.sellers(id), quantity INTEGER NOT NULL, payload TEXT NOT NULL, shipped INTEGER NOT NULL DEFAULT 0)',
   'CREATE TABLE IF NOT EXISTS handmade.buyer_orders (order_id TEXT PRIMARY KEY REFERENCES handmade.orders(id), account_id TEXT NOT NULL REFERENCES handmade.sellers(id))',
+  'CREATE TABLE IF NOT EXISTS handmade.shop_vacations (account_id TEXT PRIMARY KEY REFERENCES handmade.shops(account_id))',
+  'CREATE TABLE IF NOT EXISTS handmade.order_receipts (line_id TEXT PRIMARY KEY REFERENCES handmade.order_lines(id))',
+  'CREATE TABLE IF NOT EXISTS handmade.password_resets (token TEXT PRIMARY KEY, account_id TEXT NOT NULL UNIQUE REFERENCES handmade.sellers(id), expires BIGINT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS handmade.firebase_credential_versions (account_id TEXT PRIMARY KEY REFERENCES handmade.sellers(id), version TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS handmade.firebase_reset_operations (account_id TEXT PRIMARY KEY REFERENCES handmade.sellers(id), version TEXT NOT NULL, expires BIGINT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS handmade.password_reset_limits (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires BIGINT NOT NULL)',
+  ...socialSchema,
   'CREATE INDEX IF NOT EXISTS buyer_orders_account ON handmade.buyer_orders(account_id)',
   'CREATE INDEX IF NOT EXISTS order_lines_listing ON handmade.order_lines(listing_id)',
   'CREATE INDEX IF NOT EXISTS order_lines_seller ON handmade.order_lines(seller_id)',
