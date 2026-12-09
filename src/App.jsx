@@ -7,10 +7,12 @@ import SellerDashboard from './SellerDashboard.jsx';
 import { readWithRetry, requestApi, serverMessage } from './api.js';
 import { BuyerOrders, Cart } from './Commerce.jsx';
 import { remainingStock } from './commerce.js';
+import { BellIcon } from './Notifications.jsx';
+import { observeRestock, unreadCount } from './restock.js';
 import { countries, demoStudioPhotos, displayCurrencies, displayPrice, itemCopy, locales, seed, studioKey } from './catalog.js';
 import Avatar from './Avatar.jsx';
 import { translate } from './i18n.js';
-import { detectDeviceLanguage, loadDemo, saveDemo } from './storage.js';
+import { detectDeviceLanguage, loadDemo, saveDemo, storageKey } from './storage.js';
 
 const buyerTabs = [
   {id: 'explore', label: 'Explorar', icon: '⌕'},
@@ -105,6 +107,18 @@ export default function App() {
     return () => window.removeEventListener('popstate', restorePage);
   }, []);
 
+  useEffect(() => {
+    // Another tab of this browser owns the latest saved state.
+    function adopt(event) {
+      if (event.storageArea !== localStorage || event.key !== storageKey) return;
+      const next = loadDemo();
+      demoRef.current = next;
+      setDemo(next);
+    }
+    window.addEventListener('storage', adopt);
+    return () => window.removeEventListener('storage', adopt);
+  }, []);
+
   const refreshStock = useCallback(async () => {
     catalogRequest.current?.abort();
     const controller = new AbortController();
@@ -116,6 +130,9 @@ export default function App() {
       if (!signal.aborted) {
         setPublished(listings);
         setCatalogStatus('ready');
+        const current = demoRef.current;
+        const watched = observeRestock({seen: current.stockSeen, notifications: current.notifications}, current.favorites, listings);
+        if (watched) updateDemo({stockSeen: watched.seen, notifications: watched.notifications});
       }
     } catch {
       if (!signal.aborted) setCatalogStatus('error');
@@ -192,6 +209,16 @@ export default function App() {
     return saveDemo(next);
   }
 
+  const pending = unreadCount(demo.notifications);
+  const showingNotifications = view?.type === 'notifications';
+  const unread = showingNotifications ? 0 : pending;
+  useEffect(() => {
+    // Notices on screen count as read, including ones that arrive while the panel is open.
+    if (showingNotifications && pending > 0) {
+      updateDemo({notifications: demoRef.current.notifications.map(notice => ({...notice, read: true}))});
+    }
+  }, [showingNotifications, pending]);
+
   const exploring = buyerView === 'explore';
   const isSeller = exploring && demo.role === 'seller' && Boolean(account.seller);
   const {country, city} = location;
@@ -200,6 +227,7 @@ export default function App() {
   const countryName = code => countries[code].names[locales.indexOf(locale)];
   const marketItems = published ?? seed;
   const purchasable = new Set(marketItems.map(item => item.id));
+  const available = new Set(marketItems.filter(item => remainingStock(item) > 0).map(item => item.id));
   const owned = new Set(account.items.map(item => item.id));
   const items = [...marketItems, ...demo.items.map(item => ({...item, legacy: true}))].map(item => itemCopy(item, locale));
   const cartLines = demo.cart.map(line => ({...line, item: items.find(item => item.id === line.id && !item.legacy)}));
@@ -267,7 +295,9 @@ export default function App() {
     const favorites = demo.favorites.includes(id)
       ? demo.favorites.filter(favorite => favorite !== id)
       : [...demo.favorites, id];
-    updateDemo({favorites});
+    const stockSeen = {...demo.stockSeen};
+    delete stockSeen[id];
+    updateDemo({favorites, stockSeen});
   }
 
   function navigateBuyer(next) {
@@ -566,6 +596,12 @@ export default function App() {
                 aria-current={buyerView === 'account' ? 'page' : undefined} onClick={openAccount}>
                 <AccountIcon />{text('Minha conta')}
               </a>}
+              {!isSeller && <button type="button" className="plain buyer-tab notification-launch" aria-haspopup="dialog"
+                aria-label={text('Notificações')} aria-describedby={unread ? 'notification-unread' : undefined}
+                onClick={() => setView({type: 'notifications'})}>
+                <BellIcon />{unread > 0 && <span className="notification-count" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
+                {unread > 0 && <span id="notification-unread" className="sr-only">{unread} {text(unread === 1 ? 'não lida' : 'não lidas')}</span>}
+              </button>}
               <select
                 id="language" className="language-select"
                 aria-label={text('Idioma')}
@@ -688,6 +724,11 @@ export default function App() {
         <button type="button" aria-haspopup="dialog" onClick={() => setView({type: 'account'})}>
           <AccountIcon />{text('Conta')}
         </button>
+        <button type="button" className="mobile-bell" aria-haspopup="dialog" aria-label={text('Notificações')}
+          aria-describedby={unread ? 'notification-unread-mobile' : undefined} onClick={() => setView({type: 'notifications'})}>
+          <BellIcon />{unread > 0 && <span className="notification-count" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
+          {unread > 0 && <span id="notification-unread-mobile" className="sr-only">{unread} {text(unread === 1 ? 'não lida' : 'não lidas')}</span>}
+        </button>
       </nav>}
 
       <Dialogs showStudioLink={!studio} onStudio={openStudio}
@@ -698,6 +739,7 @@ export default function App() {
         onOrder={placeOrder} onOrders={() => showCatalog('orders')}
         onFilters={setFilters} onAuthenticate={authenticate} onGoogle={authenticateGoogle} account={account}
         onSignOut={signOut} onSell={openSelling} onSaveShop={saveShop} onEditProfile={editProfile}
+        notifications={demo.notifications} available={available}
       />
       <div className="toast" role="status" hidden={!notice}>{notice && text(notice)}</div>
     </>

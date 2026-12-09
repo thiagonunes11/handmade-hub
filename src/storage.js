@@ -1,6 +1,8 @@
 import { displayCurrencies, locales } from './catalog.js';
+import { sanitizeNotifications, sanitizeSeen } from './restock.js';
 
 const key = 'handmade-hub-demo-v1';
+export const storageKey = key;
 
 export function detectDeviceLanguage() {
   const preferences = navigator.languages?.length ? navigator.languages : [navigator.language];
@@ -22,6 +24,8 @@ export function loadDemo() {
         role: saved.role === 'seller' ? 'seller' : 'buyer',
         items: (saved.items ?? []).map(item => ({country: 'BR', ...item, city: item.city || 'João Pessoa'})),
         favorites: saved.favorites ?? [],
+        stockSeen: sanitizeSeen(saved.stockSeen),
+        notifications: sanitizeNotifications(saved.notifications),
         cart: saved.cart ?? [],
         orders: saved.orders ?? [],
       };
@@ -29,7 +33,7 @@ export function loadDemo() {
   } catch {
     // The demo can still run when browser storage is unavailable.
   }
-  return {language: null, currency: 'local', role: 'buyer', items: [], favorites: [], cart: [], orders: []};
+  return {language: null, currency: 'local', role: 'buyer', items: [], favorites: [], stockSeen: {}, notifications: [], cart: [], orders: []};
 }
 
 export function saveDemo(demo) {

@@ -86,6 +86,13 @@ O [README](../README.md) reúne a configuração e os comandos de execução. Os
 - Os formulários de loja e de publicação guardam a conta que os abriu e fecham quando a tela reconhece outra conta. Se um envio chegar antes de o diálogo fechar, o servidor confere o titular original e devolve `409 account_changed` em caso de troca. Os testes de navegador cobrem a troca detectada ao voltar à aba e o envio recusado antes da atualização da sessão, com a loja e os anúncios da outra conta intactos.
 - Limitação conhecida: duas sessões da mesma conta editando o perfil ao mesmo tempo não são detectadas, e a última gravação prevalece.
 
+## Aviso de reposição de estoque
+
+- O sino de notificações fica à direita de **Minha conta** no desktop e ao lado de **Conta** na barra inferior do celular. Um número vermelho mostra os avisos não lidos. Ao abrir o painel, os avisos exibidos ficam lidos e o número some. A mensagem “voltou ao estoque” continua na lista ao reabrir ou recarregar, com acesso à peça enquanto ela estiver disponível.
+- O aviso só nasce quando o navegador já tinha confirmado uma peça salva, à pronta entrega, com saldo zero e uma consulta posterior confirmada de `/listings` a mostra com saldo positivo. O navegador guarda o último saldo observado (`stockSeen`) e os avisos (`notifications`) no mesmo armazenamento dos favoritos, sem alterar os favoritos existentes. Peça salva que já estava disponível, aumento de saldo já positivo, falha do catálogo, peça ausente ou pausada, peça sob encomenda e peça desfavoritada não geram aviso. Um novo ciclo de esgotamento e reposição gera um novo aviso.
+- Limite do recorte: sem polling, e-mail, push ou sincronização entre dispositivos. Se o navegador nunca viu a peça salva esgotada, a reposição não gera aviso. Favoritos e avisos pertencem ao navegador, não à conta.
+- Validação: testes unitários da regra (`test/restock.test.js`) e roteiro no Chromium com SQLite isolado (`e2e/restock.mjs`) em 390 e 1440 px, português, inglês e espanhol, com um vendedor e um comprador em sessões separadas.
+
 ## Referências de produto
 
 - O cadastro do Handmade Hub segue a abertura de ateliê do Etsy como referência, com registro de loja e primeiro anúncio. Os guias do Mercado Livre e da Amazon ajudaram a identificar quais etapas pertencem a uma operação comercial real. [Etsy](https://help.etsy.com/hc/en-us/articles/115015672808-How-to-Open-an-Etsy-Shop) · [Mercado Livre](https://vendedores.mercadolivre.com.br/nota/como-validar-passo-a-passo-a-identidade-da-sua-empresa?guideKeyId=GE70&moduleKeyId=MO332) · [Amazon](https://venda.amazon.com.br/guia-cadastro-vendedor-amazon)
