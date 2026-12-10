@@ -8,8 +8,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "import:demo": "node server/import-demo-catalog.js",
-    "test": "node --test",
-    "test:e2e": "node --test e2e/*.mjs"
+    "test": "node testkit/run.mjs --test-concurrency=4",
+    "test:e2e": "node testkit/run.mjs --test-concurrency=4 e2e/*.mjs",
+    "test:clean": "node testkit/sweep.mjs",
+    "test:sqlite": "node --test sqlite/*.sqlite.mjs"
   },
   "dependencies": {
     "@firebase/app": "^0.16.7",

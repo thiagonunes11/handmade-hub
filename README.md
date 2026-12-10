@@ -1,6 +1,6 @@
 # Handmade Hub
 
-Protótipo mobile-first de marketplace de artesanato com React e Vite no frontend e Express na API. O MVP usa Supabase em nuvem e o desenvolvimento local pode usar SQLite. O catálogo de exemplo abre no Brasil, com peças inspiradas em João Pessoa e no Rio de Janeiro. Também inclui Portugal, México, Estados Unidos e Canadá. Os nomes dos ateliês são fictícios e as imagens foram geradas para a demonstração.
+Protótipo mobile-first de marketplace de artesanato com React e Vite no frontend e Express na API. O MVP usa Supabase em nuvem e o desenvolvimento local pode usar o Supabase local (padrão do time) ou, como opção, SQLite. O catálogo de exemplo abre no Brasil, com peças inspiradas em João Pessoa e no Rio de Janeiro. Também inclui Portugal, México, Estados Unidos e Canadá. Os nomes dos ateliês são fictícios e as imagens foram geradas para a demonstração.
 
 [Histórico de problemas, soluções e validações](docs/EVOLUCAO-MVP.md)
 
@@ -30,7 +30,7 @@ npm run preview
 
 | Variável | Valor |
 | --- | --- |
-| `HANDMADE_BACKEND` | `supabase` para o MVP, `sqlite` para desenvolvimento local |
+| `HANDMADE_BACKEND` | `supabase` para o MVP, `sqlite` como opção sem Supabase local |
 | `SUPABASE_DB_URL` | URL Postgres do menu **Connect**. Use **Session pooler** em redes IPv4 e informe a senha do banco |
 | `SUPABASE_URL` | URL do projeto no Supabase |
 | `SUPABASE_SECRET_KEY` | Chave de servidor `sb_secret_…` ou chave legada `service_role` |
@@ -98,10 +98,42 @@ O frete, o pagamento e as taxas de câmbio são simulados. Use credenciais e end
 | `src/SellerDashboard.jsx` | Anúncios e pedidos do vendedor |
 | `src/catalog.js`, `src/i18n.js` e `src/styles.css` | Catálogo de exemplo, traduções e layout |
 | `server/api.js`, `server/accounts.js` e `server/orders.js` | Autenticação, anúncios, pedidos e estoque |
-| `server/database.js` e `server/images.js` | Postgres, SQLite e armazenamento das fotos |
+| `server/database.js` e `server/images.js` | Postgres, SQLite (opcional) e armazenamento das fotos |
 | `public/` | Imagens do catálogo fictício |
 | `AGENTS.md` | Orientações de manutenção e verificação |
 
+## Testes
+
+`npm test` (unitários e de API) e `npm run test:e2e` (Chromium) rodam contra o **Supabase local**, em Postgres com RLS e Storage. É o gate padrão do time.
+
+Pré-requisitos: Node 24, Docker com o plugin Compose v2 e as portas 54421 e 54422 livres em `127.0.0.1`. O diretório [`supabase-ci/`](supabase-ci/README.md) sobe um Supabase local descartável (Postgres, Storage e gateway), com senha e chaves geradas na hora e gravadas num arquivo temporário fora do repositório. Nada disso vai para o Git.
+
+```bash
+npm ci
+npx playwright install chromium   # uma vez
+npm run build                     # os testes e2e servem o dist/
+
+export HHCI_PROJECT=hhci HHCI_PG_PORT=54422 HHCI_STORAGE_PORT=54421 HHCI_ENV_FILE=/tmp/hhci.env
+bash supabase-ci/up.sh            # sobe o Supabase local e grava as credenciais temporárias em HHCI_ENV_FILE
+set -a; . "$HHCI_ENV_FILE"; set +a
+npm test
+npm run test:e2e
+bash supabase-ci/down.sh          # remove contêineres, rede, volumes e o arquivo de credenciais
+```
+
+Se as portas estiverem em uso, troque `HHCI_PG_PORT` e `HHCI_STORAGE_PORT`. Para usar outro Supabase local, defina direto `HHTEST_PG_PASSWORD` e `HHTEST_SUPABASE_SECRET_KEY`; `HHTEST_PG_HOST`, `HHTEST_PG_PORT` e `HHTEST_SUPABASE_URL` mudam os endereços e só aceitam loopback.
+
+Como os testes ficam isolados:
+
+- Cada instância da API recebe um **banco próprio** (`hhtest_<execução>_<pid>_<n>`) e dois buckets (`…_l` e `…_a`), criados por um papel dedicado sem superusuário (`hhtest_runner`, criado na primeira execução). O banco `postgres`, o schema `handmade`, o seed, as contas e os buckets que já existirem na instância nunca são lidos nem alterados.
+- Os dados são fictícios. A limpeza roda ao fim de cada arquivo, ao sair do processo ou ao receber SIGINT e SIGTERM, e `testkit/run.mjs` faz uma varredura final por prefixo e confere que nada sobrou. O papel só consegue apagar o que criou.
+- A concorrência fica em 4 arquivos (o pico medido é de 22 conexões, com `max_connections=100`). Portas de teste são efêmeras.
+- Para limpar à mão: `npm run test:clean` (remove tudo com o prefixo `hhtest_`, inclusive de uma suíte que esteja rodando).
+
+Rodar `node --test` direto também funciona (cada arquivo se limpa), mas sem a varredura final.
+
+No CI (`.github/workflows/ci.yml`), o job sobe um Supabase local descartável com `supabase-ci/up.sh` (Postgres, Storage e gateway em Docker, com senha e chaves geradas na hora; veja [supabase-ci/README.md](supabase-ci/README.md)), roda `npm test` e `npm run test:e2e` e derruba tudo com `supabase-ci/down.sh`, mesmo quando um passo falha. O build e a instalação do Playwright vêm antes da subida, para que só os passos de teste recebam as credenciais.
+
 ## Dados locais
 
-No modo SQLite, o servidor cria `server/data/handmade.sqlite` no primeiro uso. Defina `HANDMADE_DB_PATH` para usar um banco local separado, por exemplo em um teste. O SQLite e o Supabase são ambientes independentes. A troca de backend abre o catálogo e as contas gravadas no ambiente escolhido. Preferências, favoritos, carrinho e acesso aos pedidos de visitante são salvos no navegador. Bancos locais e arquivos com credenciais ficam fora do Git.
+No modo SQLite, o servidor cria `server/data/handmade.sqlite` no primeiro uso. Defina `HANDMADE_DB_PATH` para usar um banco local separado numa prévia manual. O gate de testes (`npm test` e `npm run test:e2e`) não usa SQLite; `npm run test:sqlite` roda, se você quiser, uma cópia congelada dos testes originais em SQLite isolado (pasta `sqlite/`). O SQLite e o Supabase são ambientes independentes. A troca de backend abre o catálogo e as contas gravadas no ambiente escolhido. Preferências, favoritos, carrinho e acesso aos pedidos de visitante são salvos no navegador. Bancos locais e arquivos com credenciais ficam fora do Git.

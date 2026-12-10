@@ -9,6 +9,11 @@ jobs:
   verify:
     name: Testes de integração e build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HHCI_PROJECT: hhci
+      HHCI_PG_PORT: 54422
+      HHCI_STORAGE_PORT: 54421
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,7 +21,19 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm test
       - run: npm run build
       - run: npx playwright install --with-deps chromium --only-shell
+      - name: Subir o Supabase local (Postgres, Storage)
+        env:
+          HHCI_ENV_FILE: ${{ runner.temp }}/hhci.env
+        run: |
+          docker compose version
+          bash supabase-ci/up.sh
+          cat "$HHCI_ENV_FILE" >> "$GITHUB_ENV"
+      - run: npm test
       - run: npm run test:e2e
+      - name: Derrubar o Supabase local
+        if: ${{ always() && hashFiles('supabase-ci/down.sh') != '' }}
+        env:
+          HHCI_ENV_FILE: ${{ runner.temp }}/hhci.env
+        run: bash supabase-ci/down.sh

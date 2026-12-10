@@ -1,25 +1,30 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { readdirSync, readlinkSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { createRequire } from 'node:module';
 import { createApi } from '../server/api.js';
+import { startBackend } from '../testkit/backend.mjs';
+
+const {Client} = createRequire(import.meta.url)('pg');
+
+// No Supabase the API stores a photo in the Storage bucket and serves its public URL, not the data URL that was sent.
+// Returns the data URL when the stored object holds exactly those bytes, and the value untouched otherwise.
+async function same(value, dataUrl) {
+  if (typeof value !== 'string' || !value.startsWith('http')) return value;
+  const stored = Buffer.from(await (await fetch(value)).arrayBuffer());
+  return stored.equals(Buffer.from(dataUrl.split(',')[1], 'base64')) ? dataUrl : value;
+}
 
 const saveProfile = (base, cookie, profile) => fetch(base + '/account/profile', {
   method: 'PUT', headers: {'Content-Type': 'application/json', cookie}, body: JSON.stringify(profile),
 });
 
 test('a avaliação do ateliê é única por conta e a média é pública', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'studio-reviews-'));
-  const api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: join(dir, 'reviews.sqlite')});
+  const api = await createApi((await startBackend()).env);
   const server = api.app.listen(0, '127.0.0.1');
   t.after(async () => {
     await server[Symbol.asyncDispose]();
     await api.close();
-    await rm(dir, {recursive: true, force: true});
   });
   await once(server, 'listening');
   const base = 'http://127.0.0.1:' + server.address().port;
@@ -56,9 +61,9 @@ test('a avaliação do ateliê é única por conta e a média é pública', asyn
       const photo = 'data:image/png;base64,iVBORw0KGgo=';
       assert.equal((await saveProfile(base, cookie, {firstName: 'Ana', lastName: 'Renomeada', photo: 'data:text/html;base64,PGI+'})).status, 400);
       const renamed = await (await saveProfile(base, cookie, {firstName: 'Ana', lastName: 'Renomeada', photo})).json();
-      assert.equal(renamed.user.profile.photo, photo);
+      assert.equal(await same(renamed.user.profile.photo, photo), photo);
       const kept = await (await saveProfile(base, cookie, {firstName: 'Ana', lastName: 'Renomeada'})).json();
-      assert.equal(kept.user.profile.photo, photo);
+      assert.equal(await same(kept.user.profile.photo, photo), photo);
     }
   }
   const result = await (await fetch(route(trama))).json();
@@ -67,19 +72,17 @@ test('a avaliação do ateliê é única por conta e a média é pública', asyn
   assert(result.reviews.every(review => !review.mine && !('account_id' in review) && !('email' in review)));
   assert(!JSON.stringify(result).includes('99999') && !JSON.stringify(result).includes('Rua Exemplo'));
   assert.deepEqual(result.reviews.map(review => review.author).sort(), ['Ana Nota 4', 'Ana Nota 4.5', 'Ana Renomeada']);
-  assert.deepEqual(result.reviews.map(review => review.photo), [null, null, null].map((empty, index) =>
-    result.reviews[index].author === 'Ana Renomeada' ? 'data:image/png;base64,iVBORw0KGgo=' : empty));
+  assert.deepEqual(await Promise.all(result.reviews.map(review => same(review.photo, 'data:image/png;base64,iVBORw0KGgo='))),
+    [null, null, null].map((empty, index) => result.reviews[index].author === 'Ana Renomeada' ? 'data:image/png;base64,iVBORw0KGgo=' : empty));
   assert.deepEqual(await (await fetch(route('maker-BR-Barro de Sol'))).json(), {average: null, reviews: []});
 });
 
 test('a gravação com versão esperada recusa uma avaliação alterada em outra sessão', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'studio-reviews-'));
-  const api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: join(dir, 'reviews.sqlite')});
+  const api = await createApi((await startBackend()).env);
   const server = api.app.listen(0, '127.0.0.1');
   t.after(async () => {
     await server[Symbol.asyncDispose]();
     await api.close();
-    await rm(dir, {recursive: true, force: true});
   });
   await once(server, 'listening');
   const base = 'http://127.0.0.1:' + server.address().port;
@@ -116,13 +119,11 @@ test('a gravação com versão esperada recusa uma avaliação alterada em outra
 });
 
 test('o ateliê usa um identificador público, aceita o link antigo e guarda a foto', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'studio-reviews-'));
-  const api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: join(dir, 'reviews.sqlite')});
+  const api = await createApi((await startBackend()).env);
   const server = api.app.listen(0, '127.0.0.1');
   t.after(async () => {
     await server[Symbol.asyncDispose]();
     await api.close();
-    await rm(dir, {recursive: true, force: true});
   });
   await once(server, 'listening');
   const base = 'http://127.0.0.1:' + server.address().port;
@@ -140,11 +141,12 @@ test('o ateliê usa um identificador público, aceita o link antigo e guarda a f
   assert.equal((await sell({photo: 'data:text/html;base64,PGI+'})).status, 400);
   const {seller} = await (await sell({photo})).json();
   assert.match(seller.shop.handle, /^[a-z0-9]{12}$/);
-  assert.equal(seller.shop.photo, photo);
-  assert.equal((await (await sell({})).json()).seller.shop.photo, photo);
+  assert.equal(await same(seller.shop.photo, photo), photo);
+  assert.equal(await same((await (await sell({})).json()).seller.shop.photo, photo), photo);
 
   const studio = '/studios/shop-' + seller.shop.handle;
   const profile = await (await fetch(base + studio)).json();
+  profile.photo = await same(profile.photo, photo);
   assert.deepEqual(profile, {maker: 'Ateliê da Foto', story: '', city: 'Rio de Janeiro', country: 'BR',
     key: 'shop-' + seller.shop.handle, photo});
   assert.equal((await saveProfile(base, cookie, {firstName: 'Dona', lastName: 'Foto'})).status, 200);
@@ -162,8 +164,8 @@ test('o ateliê usa um identificador público, aceita o link antigo e guarda a f
   assert.equal((await fetch(base + '/studios/shop-zzzzzzzzzzzz')).status, 404);
 });
 
-async function startApi(t, file) {
-  const api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: file});
+async function startApi(t, backend) {
+  const api = await createApi(backend.env);
   const server = api.app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   let stopped;
@@ -175,24 +177,16 @@ async function startApi(t, file) {
   return {base: 'http://127.0.0.1:' + server.address().port, stop};
 }
 
-// node:test runs t.after hooks in registration order, so the directory must be removed after
-// everything else: closers run last-in first-out, then no handle may still point into the directory.
-// Open SQLite files make rm fail with EBUSY on Windows; the handle check also catches that on Linux.
-async function tempScope(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'studio-reviews-'));
+// node:test runs t.after hooks in registration order, so the closers run last-in first-out and then no connection
+// of the API may still be open on the scratch database (the Postgres counterpart of an open SQLite handle).
+async function tempScope(t, options) {
+  const backend = await startBackend(options);
   const closers = [];
   t.after(async () => {
-    try {
-      for (const close of closers.reverse()) await close();
-      if (process.platform === 'linux') {
-        const open = readdirSync('/proc/self/fd').flatMap(fd => { try { return [readlinkSync('/proc/self/fd/' + fd)]; } catch { return []; } });
-        assert.deepEqual(open.filter(path => path.startsWith(dir)), []);
-      }
-    } finally {
-      await rm(dir, {recursive: true, force: true});
-    }
+    for (const close of closers.reverse()) await close();
+    assert.equal(await backend.appConnections(), 0);
   });
-  return {dir, after: close => closers.push(close)};
+  return {backend, after: close => closers.push(close)};
 }
 
 async function register(base, email) {
@@ -204,22 +198,20 @@ async function register(base, email) {
 
 test('contas com avaliação anterior ao perfil ganham um perfil de demonstração com o nome informado', async t => {
   const scope = await tempScope(t);
-  const file = join(scope.dir, 'reviews.sqlite');
-  const first = await startApi(scope, file);
+  const first = await startApi(scope, scope.backend);
   const accounts = [await register(first.base, 'ju@example.test'), await register(first.base, 'marta@example.test')];
   await first.stop();
-  const db = new DatabaseSync(file);
-  scope.after(() => db.close());
+  const db = scope.backend;
   // A database from before reviews recorded whether they follow the profile.
-  db.exec('ALTER TABLE studio_reviews DROP COLUMN follows_profile');
+  await db.query('ALTER TABLE handmade.studio_reviews DROP COLUMN follows_profile');
   // Reviews saved before profiles existed, under the public name each buyer typed.
-  const insert = db.prepare('INSERT INTO studio_reviews (studio, account_id, id, half_stars, author, comment, updated) VALUES (?, ?, ?, ?, ?, ?, ?)');
-  insert.run('maker-BR-Trama Carioca', accounts[0].user.id, 'ju-velha', 6, 'Ju Antiga', 'Mais antiga', 1);
-  insert.run('maker-BR-Barro de Sol', accounts[0].user.id, 'ju', 8, 'Ju', 'Antiga', 2);
+  const insert = (...values) => db.query('INSERT INTO handmade.studio_reviews (studio, account_id, id, half_stars, author, comment, updated) VALUES ($1, $2, $3, $4, $5, $6, $7)', values);
+  await insert('maker-BR-Trama Carioca', accounts[0].user.id, 'ju-velha', 6, 'Ju Antiga', 'Mais antiga', 1);
+  await insert('maker-BR-Barro de Sol', accounts[0].user.id, 'ju', 8, 'Ju', 'Antiga', 2);
   // The API used to trim only the ends, so a name could keep a double space inside.
-  insert.run('maker-BR-Trama Carioca', accounts[1].user.id, 'marta', 10, 'Marta  Souza Lima', 'Ótima', 3);
+  await insert('maker-BR-Trama Carioca', accounts[1].user.id, 'marta', 10, 'Marta  Souza Lima', 'Ótima', 3);
 
-  const {base} = await startApi(scope, file);
+  const {base} = await startApi(scope, scope.backend);
   const session = async ({cookie}) => (await (await fetch(base + '/account/session', {headers: {cookie}})).json()).user.profile;
   assert.deepEqual(await session(accounts[0]), {firstName: 'Ju', lastName: '', phone: '', address: '', photo: null});
   assert.deepEqual(await session(accounts[1]), {firstName: 'Marta', lastName: 'Souza Lima', phone: '', address: '', photo: null});
@@ -229,7 +221,7 @@ test('contas com avaliação anterior ao perfil ganham um perfil de demonstraç�
   const marta = 'data:image/png;base64,iVBORw0KGgp=';
   assert.equal((await saveProfile(base, accounts[1].cookie, {firstName: 'Marta', lastName: 'Lima', photo: marta})).status, 200);
   const martaReview = (await (await fetch(route('maker-BR-Trama Carioca'))).json()).reviews.find(review => review.id === 'marta');
-  assert.deepEqual([martaReview.author, martaReview.photo], ['Marta Lima', marta]);
+  assert.deepEqual([martaReview.author, await same(martaReview.photo, marta)], ['Marta Lima', marta]);
 
   const photo = 'data:image/png;base64,iVBORw0KGgo=';
   const edited = await fetch(route('maker-BR-Barro de Sol'), {
@@ -238,7 +230,7 @@ test('contas com avaliação anterior ao perfil ganham um perfil de demonstraç�
   assert.equal(edited.status, 200);
   assert.equal((await edited.json()).reviews[0].author, 'Ju');
   assert.equal((await saveProfile(base, accounts[0].cookie, {firstName: 'Juliana', lastName: 'Lima', photo})).status, 200);
-  assert.deepEqual((await (await fetch(route('maker-BR-Barro de Sol'))).json()).reviews.map(review => [review.author, review.photo]),
+  assert.deepEqual(await Promise.all((await (await fetch(route('maker-BR-Barro de Sol'))).json()).reviews.map(async review => [review.author, await same(review.photo, photo)])),
     [['Juliana Lima', photo]]);
   const trama = async () => (await (await fetch(route('maker-BR-Trama Carioca'))).json()).reviews;
   assert.deepEqual((await trama()).map(review => review.author).sort(), ['Ju Antiga', 'Marta Lima']);
@@ -252,8 +244,7 @@ test('contas com avaliação anterior ao perfil ganham um perfil de demonstraç�
 
 test('vendedores sem identificador público recebem um ao iniciar, e ele se mantém', async t => {
   const scope = await tempScope(t);
-  const file = join(scope.dir, 'reviews.sqlite');
-  const first = await startApi(scope, file);
+  const first = await startApi(scope, scope.backend);
   const {cookie, user} = await register(first.base, 'antigo@example.test');
   const opened = await fetch(first.base + '/account/sell', {
     method: 'POST', headers: {'Content-Type': 'application/json', cookie},
@@ -261,56 +252,55 @@ test('vendedores sem identificador público recebem um ao iniciar, e ele se mant
   });
   assert.equal(opened.status, 200);
   await first.stop();
-  const db = new DatabaseSync(file);
-  scope.after(() => db.close());
+  const db = scope.backend;
   // As if the shop was opened before public handles existed.
-  db.prepare('DELETE FROM studio_profiles WHERE account_id = ?').run(user.id);
+  await db.query('DELETE FROM handmade.studio_profiles WHERE account_id = $1', [user.id]);
 
-  const second = await startApi(scope, file);
-  const {handle} = db.prepare('SELECT handle FROM studio_profiles WHERE account_id = ?').get(user.id);
+  const second = await startApi(scope, scope.backend);
+  const {handle} = await db.one('SELECT handle FROM handmade.studio_profiles WHERE account_id = $1', [user.id]);
   assert.match(handle, /^[a-z0-9]{12}$/);
   assert.equal((await (await fetch(second.base + '/studios/shop-' + user.id)).json()).key, 'shop-' + handle);
   await second.stop();
-  await startApi(scope, file);
-  assert.equal(db.prepare('SELECT handle FROM studio_profiles WHERE account_id = ?').get(user.id).handle, handle);
+  await startApi(scope, scope.backend);
+  assert.equal((await db.one('SELECT handle FROM handmade.studio_profiles WHERE account_id = $1', [user.id])).handle, handle);
 });
 
 test('uma migração que falha ao iniciar a API fecha o banco', async t => {
-  const scope = await tempScope(t);
-  const file = join(scope.dir, 'broken.sqlite');
-  const db = new DatabaseSync(file);
+  const scope = await tempScope(t, {seed: false});
   // A view in place of the profiles table makes the start-up migration fail when it adds a profile.
-  db.exec('CREATE TABLE sellers (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, salt TEXT NOT NULL, hash TEXT NOT NULL); ' +
-    "CREATE VIEW account_details AS SELECT id AS account_id, '' AS first_name, '' AS last_name, '' AS phone, '' AS address, '' AS photo FROM sellers WHERE 0; " +
-    'CREATE TABLE studio_reviews (studio TEXT NOT NULL, account_id TEXT NOT NULL, id TEXT NOT NULL UNIQUE, half_stars INTEGER NOT NULL, ' +
+  await scope.backend.query('CREATE SCHEMA handmade; CREATE TABLE handmade.sellers (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, salt TEXT NOT NULL, hash TEXT NOT NULL); ' +
+    "CREATE VIEW handmade.account_details AS SELECT id AS account_id, '' AS first_name, '' AS last_name, '' AS phone, '' AS address, '' AS photo FROM handmade.sellers WHERE false; " +
+    'CREATE TABLE handmade.studio_reviews (studio TEXT NOT NULL, account_id TEXT NOT NULL, id TEXT NOT NULL UNIQUE, half_stars INTEGER NOT NULL, ' +
     'author TEXT NOT NULL, comment TEXT NOT NULL, updated BIGINT NOT NULL, PRIMARY KEY (studio, account_id)); ' +
-    "INSERT INTO sellers VALUES ('conta', 'conta@example.test', 's', 'h'); " +
-    "INSERT INTO studio_reviews VALUES ('maker-BR-X', 'conta', 'r', 8, 'Ana', '', 1);");
-  db.close();
-  await assert.rejects(createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: file}));
-  // tempScope fails if any handle still points into the directory.
+    "INSERT INTO handmade.sellers VALUES ('conta', 'conta@example.test', 's', 'h'); " +
+    "INSERT INTO handmade.studio_reviews VALUES ('maker-BR-X', 'conta', 'r', 8, 'Ana', '', 1);");
+  await assert.rejects(createApi(scope.backend.env));
+  // tempScope fails if the failed start left a connection open on the database.
 });
 
-test('se a coluna nova não pode ser criada ao abrir o SQLite, a conexão é fechada', {timeout: 20000}, async t => {
+test('se a coluna nova não pode ser criada ao abrir o Postgres, a conexão é fechada', {timeout: 20000}, async t => {
   const scope = await tempScope(t);
-  const file = join(scope.dir, 'locked.sqlite');
-  const first = await startApi(scope, file);
+  const first = await startApi(scope, scope.backend);
   await first.stop();
-  const db = new DatabaseSync(file);
-  scope.after(() => db.close());
-  // An older database without the column, kept locked by another writer past the busy timeout.
-  db.exec('ALTER TABLE studio_reviews DROP COLUMN follows_profile');
-  db.exec('BEGIN IMMEDIATE');
-  scope.after(() => db.exec('ROLLBACK'));
-  await assert.rejects(createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: file}));
-  // tempScope fails if the failed start left a handle into the directory.
+  // An older database without the column, kept locked by another session past the lock timeout (the Postgres
+  // counterpart of SQLite's busy timeout).
+  await scope.backend.query('ALTER TABLE handmade.studio_reviews DROP COLUMN follows_profile');
+  await scope.backend.query(`ALTER DATABASE "${scope.backend.name}" SET lock_timeout = '1s'`);
+  const locker = new Client({connectionString: scope.backend.databaseUrl});
+  await locker.connect();
+  scope.after(() => locker.end());
+  await locker.query('BEGIN');
+  scope.after(() => locker.query('ROLLBACK'));
+  await locker.query('LOCK TABLE handmade.studio_reviews IN ACCESS EXCLUSIVE MODE');
+  await assert.rejects(createApi(scope.backend.env), /lock timeout/);
+  // tempScope fails if the failed start left a connection open on the database.
 });
 
 // Um formulário aberto como Ana e salvo depois que outra aba entrou como Bruno chega com o cookie do
 // Bruno e o cabeçalho da Ana: a API recusa sem gravar nada na conta do Bruno.
 test('um formulário de outra conta é recusado sem gravar no perfil, na loja ou na avaliação', async t => {
   const scope = await tempScope(t);
-  const {base} = await startApi(scope, join(scope.dir, 'contas.sqlite'));
+  const {base} = await startApi(scope, scope.backend);
   const ana = await register(base, 'ana@example.test');
   const bruno = await register(base, 'bruno@example.test');
   assert.equal((await saveProfile(base, bruno.cookie, {firstName: 'Bruno', lastName: 'Original'})).status, 200);

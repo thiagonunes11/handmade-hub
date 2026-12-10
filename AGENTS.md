@@ -2,7 +2,7 @@
 
 ## Projeto
 
-Handmade Hub é um protótipo mobile-first de marketplace de artesanato. O frontend usa React e Vite. A API usa Express. O MVP usa Supabase Postgres e Storage, com SQLite disponível para rodar localmente. A pasta que contém este arquivo é a raiz do projeto.
+Handmade Hub é um protótipo mobile-first de marketplace de artesanato. O frontend usa React e Vite. A API usa Express. O MVP usa Supabase Postgres e Storage; o desenvolvimento e os testes usam o Supabase local, e o SQLite fica como opção para quem não o tem. A pasta que contém este arquivo é a raiz do projeto.
 
 ## Comandos
 
@@ -26,7 +26,7 @@ Handmade Hub é um protótipo mobile-first de marketplace de artesanato. O front
 - Pronta entrega baixa estoque quando o pedido é confirmado. Sob encomenda exige prazo em dias úteis. A taxa de personalização entra no preço por unidade quando o comprador seleciona essa opção.
 - Calcule preços, frete e estoque no servidor. Preserve a moeda original do anúncio. Frete, pagamento e câmbio são demonstrativos.
 - Preserve a identificação dos anúncios e a compatibilidade com os dados existentes nos dois backends. Mantenha a venda e a baixa de estoque na mesma transação.
-- Use `HANDMADE_BACKEND=sqlite` e um banco isolado em `HANDMADE_DB_PATH` para testes locais que criam contas ou pedidos. Para testar o Supabase, use um projeto de testes. Mantenha dados e credenciais fora do Git.
+- Use o Supabase local descartável do repositório para testes que criam contas ou pedidos. Siga as instruções em [supabase-ci/README.md](supabase-ci/README.md) e mantenha dados e credenciais fora do Git.
 
 ## Verificação
 

@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import test from 'node:test';
 import express from 'express';
 import { mountAccounts } from '../server/accounts.js';
 import { openDatabase } from '../server/database.js';
 import { mountReviews } from '../server/reviews.js';
+import { startBackend } from '../testkit/backend.mjs';
 
 const image = 'data:image/png;base64,iVBORw0KGgo=';
 
@@ -22,8 +20,7 @@ function fakeBucket() {
 }
 
 async function start(t, failWrites) {
-  const dir = await mkdtemp(join(tmpdir(), 'account-photos-'));
-  const db = await openDatabase('sqlite', {HANDMADE_DB_PATH: join(dir, 'photos.sqlite')});
+  const db = await openDatabase('supabase', (await startBackend()).env);
   const failing = {...db, transaction: async work => {
     if (failWrites.on) throw new Error('database_down');
     // `hold` pauses the next transaction until released, so a concurrent request can commit first.
@@ -50,7 +47,6 @@ async function start(t, failWrites) {
   t.after(async () => {
     await server[Symbol.asyncDispose]();
     await db.close();
-    await rm(dir, {recursive: true, force: true});
   });
   const base = 'http://127.0.0.1:' + server.address().port;
   const account = await fetch(base + '/account/register', {

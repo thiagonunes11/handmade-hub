@@ -1,21 +1,16 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import express from 'express';
 import { createApi } from '../server/api.js';
+import { startBackend } from '../testkit/backend.mjs';
 
 async function startApi(t, env = {}) {
-  const directory = await mkdtemp(join(tmpdir(), 'handmade-reset-'));
-  const file = join(directory, 'test.sqlite');
+  const backend = await startBackend();
   const mail = [];
   const api = await createApi({
-    HANDMADE_BACKEND: 'sqlite',
-    HANDMADE_DB_PATH: file,
+    ...backend.env,
     HANDMADE_PUBLIC_URL: 'https://handmade.example.test/',
     ...env,
   }, {deliverPasswordReset: async message => mail.push(message)});
@@ -25,7 +20,6 @@ async function startApi(t, env = {}) {
       await server[Symbol.asyncDispose]();
     } finally {
       await api.close();
-      await rm(directory, {recursive: true, force: true});
     }
   });
   await once(server, 'listening');
@@ -38,7 +32,7 @@ async function startApi(t, env = {}) {
     });
     return {status: response.status, cookie: response.headers.getSetCookie()[0]?.split(';')[0], data: await response.json()};
   }
-  return {request, file, mail, origin};
+  return {request, backend, mail, origin};
 }
 
 function resetToken(message) {
@@ -46,7 +40,7 @@ function resetToken(message) {
 }
 
 test('local recovery stores a digest, rotates the link, and atomically changes the password and revokes sessions', async t => {
-  const {request, file, mail} = await startApi(t);
+  const {request, backend, mail} = await startApi(t);
   const credentials = {email: 'artisan@example.test', password: 'first-password'};
   const registered = await request('register', credentials);
   const signedIn = await request('login', credentials);
@@ -65,14 +59,9 @@ test('local recovery stores a digest, rotates the link, and atomically changes t
   ]);
   const first = resetToken(mail[0]);
   assert.match(first, /^[a-f0-9]{64}$/);
-  const db = new DatabaseSync(file);
-  try {
-    assert.equal(db.prepare('SELECT token FROM password_resets').get().token, createHash('sha256').update(first).digest('hex'));
-    await request('password-reset/request', {email: credentials.email});
-    db.prepare('UPDATE password_resets SET expires = ?').run(Date.now() - 1);
-  } finally {
-    db.close();
-  }
+  assert.equal((await backend.one('SELECT token FROM handmade.password_resets')).token, createHash('sha256').update(first).digest('hex'));
+  await request('password-reset/request', {email: credentials.email});
+  await backend.query('UPDATE handmade.password_resets SET expires = $1', [Date.now() - 1]);
   const expired = resetToken(mail[1]);
   for (const token of [first, expired]) {
     assert.equal((await request('password-reset/complete', {token, password: 'new-password'})).data.error, 'invalid_reset_token');
@@ -144,7 +133,7 @@ test('Firebase recovery validates the code and keeps sessions revoked if cleanup
     }
     return Response.json({requestType: 'PASSWORD_RESET', email: credentials.email});
   });
-  const {request, mail, origin, file} = await startApi(t, {FIREBASE_API_KEY: 'firebase-test-key'});
+  const {request, mail, origin, backend} = await startApi(t, {FIREBASE_API_KEY: 'firebase-test-key'});
   const registered = await request('register', credentials);
   const signedIn = await request('login', credentials);
   assert.equal(registered.status, 200);
@@ -182,20 +171,17 @@ test('Firebase recovery validates the code and keeps sessions revoked if cleanup
   // clear the operation afterward. The existing session must stay revoked.
   used = false;
   await request('password-reset/request', {email: credentials.email, locale: 'es'});
-  const db = new DatabaseSync(file);
-  try {
-    db.exec(`CREATE TRIGGER fail_reset_cleanup BEFORE DELETE ON firebase_reset_operations
-      BEGIN SELECT RAISE(ABORT, 'simulated cleanup failure'); END;`);
-    const nextPassword = 'next-password';
-    assert.equal((await request('password-reset/complete', {...draft, password: nextPassword, token: firebaseCode})).status, 503);
-    assert.equal(used, true);
-    assert.equal(currentPassword, nextPassword);
-    assert.equal((await request('session', undefined, newSession.cookie)).data.user, null);
-    assert.equal((await request('login', {...credentials, password: nextPassword})).status, 429);
-    db.prepare('UPDATE firebase_reset_operations SET expires = ?').run(Date.now() - 1);
-    assert.equal((await request('login', {...credentials, password: nextPassword})).status, 200);
-    assert.equal((await request('session', undefined, newSession.cookie)).data.user, null);
-  } finally {
-    db.close();
-  }
+  await backend.query(`CREATE FUNCTION handmade.fail_reset_cleanup() RETURNS trigger LANGUAGE plpgsql AS
+    $$ BEGIN RAISE EXCEPTION 'simulated cleanup failure'; END $$`);
+  await backend.query(`CREATE TRIGGER fail_reset_cleanup BEFORE DELETE ON handmade.firebase_reset_operations
+    FOR EACH ROW EXECUTE FUNCTION handmade.fail_reset_cleanup()`);
+  const nextPassword = 'next-password';
+  assert.equal((await request('password-reset/complete', {...draft, password: nextPassword, token: firebaseCode})).status, 503);
+  assert.equal(used, true);
+  assert.equal(currentPassword, nextPassword);
+  assert.equal((await request('session', undefined, newSession.cookie)).data.user, null);
+  assert.equal((await request('login', {...credentials, password: nextPassword})).status, 429);
+  await backend.query('UPDATE handmade.firebase_reset_operations SET expires = $1', [Date.now() - 1]);
+  assert.equal((await request('login', {...credentials, password: nextPassword})).status, 200);
+  assert.equal((await request('session', undefined, newSession.cookie)).data.user, null);
 });
