@@ -1,15 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import test from 'node:test';
 import express from 'express';
 import { createApi } from '../server/api.js';
+import { startBackend } from '../testkit/backend.mjs';
 
 async function startApi(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'handmade-api-'));
   let api;
   let server;
   t.after(async () => {
@@ -17,11 +14,10 @@ async function startApi(t) {
       if (server?.listening) await server[Symbol.asyncDispose]();
     } finally {
       await api?.close();
-      await rm(directory, {recursive: true, force: true});
     }
   });
 
-  api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: join(directory, 'test.sqlite')});
+  api = await createApi((await startBackend()).env);
   server = express().use('/api', api.app).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;

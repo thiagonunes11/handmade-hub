@@ -1,16 +1,28 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { DatabaseSync } from 'node:sqlite';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import express from 'express';
 import { chromium } from 'playwright';
 import { createApi } from '../server/api.js';
+import { startBackend } from '../testkit/backend.mjs';
 
-let directory, api, server, browser, origin;
+let backend, api, server, browser, origin;
+
+// No Supabase the API stores a photo in the Storage bucket and serves its public URL, not the data URL that was sent.
+// Returns the data URL when the stored object holds exactly those bytes, and the value untouched otherwise.
+async function same(value, dataUrl) {
+  if (typeof value !== 'string' || !value.startsWith('http')) return value;
+  const stored = Buffer.from(await (await fetch(value)).arrayBuffer());
+  return stored.equals(Buffer.from(dataUrl.split(',')[1], 'base64')) ? dataUrl : value;
+}
+// A saved photo is either a data URL or a public Storage URL that serves a non-empty image.
+async function photoOf(value) {
+  if (typeof value !== 'string' || !value.startsWith('http')) return value;
+  const response = await fetch(value);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  return response.ok && bytes.length > 0 ? 'data:' + response.headers.get('content-type') : value;
+}
 const studio = '/?view=studio&studio=maker-BR-Trama%20Carioca';
 
 test('o coração e o link compartilhável funcionam no detalhe da peça', async t => {
@@ -58,8 +70,8 @@ test('criar conta abre o catálogo e Vender abre o cadastro curto da loja', asyn
 });
 
 before(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'handmade-studio-'));
-  api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: join(directory, 'test.sqlite'), HANDMADE_TRUST_PROXY: '1'});
+  backend = await startBackend();
+  api = await createApi({...backend.env, HANDMADE_TRUST_PROXY: '1'});
   server = express().use('/api', api.app).use(express.static('dist')).listen(0, '127.0.0.1');
   await once(server, 'listening');
   origin = 'http://127.0.0.1:' + server.address().port;
@@ -79,7 +91,6 @@ after(async () => {
   await browser?.close();
   await server?.[Symbol.asyncDispose]();
   await api?.close();
-  if (directory) await rm(directory, {recursive: true, force: true});
 });
 
 async function openPage(t, locale, width, extraHTTPHeaders) {
@@ -323,14 +334,12 @@ test('vendedores antigos homônimos têm páginas e avaliações próprias antes
   const seller = await openPage(t, 'pt-BR', 1440);
   const other = await openPage(t, 'pt-BR', 1440);
   const shop = {maker: 'Trama Carioca', country: 'BR', city: 'Rio de Janeiro', story: 'História legada'};
-  const db = new DatabaseSync(join(directory, 'test.sqlite'));
-  t.after(() => db.close());
   async function publishLegacy(client, title, email) {
     const registration = await client.post('/api/account/register', {data: {email, password: randomUUID()}});
     assert.equal(registration.status(), 200);
     const {user} = await registration.json();
     assert.equal((await client.put('/api/account/profile', {data: {firstName: 'Pessoa', lastName: 'de teste'}})).status(), 200);
-    db.prepare('UPDATE account_profiles SET can_sell = 1 WHERE account_id = ?').run(user.id);
+    await backend.query('UPDATE handmade.account_profiles SET can_sell = 1 WHERE account_id = $1', [user.id]);
     const listing = await client.post('/api/listings', {data: {
       ...shop, title, description: '', price: 20, category: 'Crochê', image: 'data:image/png;base64,iVBORw0KGgo=',
     }});
@@ -1046,7 +1055,7 @@ test('erro 500 ao salvar perfil ou loja mantém os dados para tentar de novo', a
   await page.getByRole('heading', {name: 'Minha conta'}).waitFor();
   const {user} = await (await page.request.get('/api/account/session')).json();
   assert.equal(user.profile.phone, '+55 83 98888-0000');
-  assert.match(user.profile.photo, /^data:image\//);
+  assert.match(await photoOf(user.profile.photo), /^data:image\//);
 
   await page.getByRole('button', {name: 'Painel do vendedor'}).click();
   await page.getByRole('button', {name: 'Editar loja'}).click();
@@ -1058,7 +1067,7 @@ test('erro 500 ao salvar perfil ou loja mantém os dados para tentar de novo', a
   await page.getByRole('button', {name: 'Salvar alterações'}).click();
   await page.getByRole('heading', {name: 'Editar loja'}).waitFor({state: 'detached'});
   const {seller} = await (await page.request.get('/api/account/session')).json();
-  assert.match(seller.shop.photo, /^data:image\//);
+  assert.match(await photoOf(seller.shop.photo), /^data:image\//);
 });
 
 test('salvar a loja espera o processamento da foto do ateliê', async t => {
@@ -1175,7 +1184,7 @@ test('salvar espera o processamento da foto e usa só a última escolhida', asyn
   await save.click();
   await page.getByRole('heading', {name: 'Minha conta'}).waitFor();
   const {user} = await (await page.request.get('/api/account/session')).json();
-  assert.equal(user.profile.photo, latest);
+  assert.equal(await same(user.profile.photo, latest), latest);
 });
 
 test('resposta atrasada ao salvar o perfil não restaura a conta depois de sair', async t => {
@@ -1258,7 +1267,9 @@ for (const [order, address] of [['a consulta de sessão chega antes', '203.0.113
       await sessionRequested;
       deliver();
       await delivered;
-      await page.getByText('Perfil salvo.').waitFor();
+      // The save answer is in once the form closes. The "Perfil salvo." toast only lives a few milliseconds here,
+      // because the favorites sync of the signed-out account replaces it right away, so it is not a stable signal.
+      await page.getByRole('button', {name: 'Salvar perfil'}).waitFor({state: 'detached'});
       releaseSession();
     } else {
       await page.getByRole('button', {name: 'Entrar'}).first().waitFor();

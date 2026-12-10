@@ -1,19 +1,16 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import express from 'express';
 import { chromium } from 'playwright';
 import { createApi } from '../server/api.js';
+import { startBackend } from '../testkit/backend.mjs';
 
-let directory, api, server, browser, baseURL;
+let api, server, browser, baseURL;
 
 before(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'handmade-social-browser-'));
-  api = await createApi({HANDMADE_BACKEND: 'sqlite', HANDMADE_DB_PATH: join(directory, 'test.db'), HANDMADE_TRUST_PROXY: '1'});
+  api = await createApi({...(await startBackend()).env, HANDMADE_TRUST_PROXY: '1'});
   server = express().use('/api', api.app).use(express.static('dist')).listen(0, '127.0.0.1');
   await once(server, 'listening');
   baseURL = 'http://127.0.0.1:' + server.address().port;
@@ -24,7 +21,6 @@ after(async () => {
   await browser?.close();
   await server?.[Symbol.asyncDispose]();
   await api?.close();
-  if (directory) await rm(directory, {recursive: true, force: true});
 });
 
 for (const row of [
