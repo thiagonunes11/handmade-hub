@@ -1,0 +1,69 @@
+# Supabase local e descartável para os testes do CI (Postgres + Storage + gateway), nas mesmas versões do hhqa.
+# Use só por up.sh / down.sh: eles geram as credenciais na hora e escolhem projeto e portas. Nada aqui é segredo.
+# Sem container_name, volumes com nome fixo nem restart: cada projeto compose (-p) fica isolado e some no down.sh.
+services:
+  db:
+    image: public.ecr.aws/supabase/postgres:17.12.0.006
+    ports: ["127.0.0.1:${HHCI_PG_PORT:?}:5432"]
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      PGPORT: "5432"
+      POSTGRES_PORT: "5432"
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      PGDATABASE: postgres
+      POSTGRES_DB: postgres
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
+
+  storage:
+    image: public.ecr.aws/supabase/storage-api:v1.103.0
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      ANON_KEY: ${ANON_KEY:?}
+      SERVICE_KEY: ${SERVICE_ROLE_KEY:?}
+      AUTH_JWT_SECRET: ${JWT_SECRET:?}
+      PGRST_JWT_SECRET: ${JWT_SECRET:?}
+      DATABASE_URL: postgres://supabase_storage_admin:${POSTGRES_PASSWORD:?}@db:5432/postgres
+      DB_INSTALL_ROLES: "false"
+      FILE_SIZE_LIMIT: "52428800"
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      TENANT_ID: hhci-local
+      REGION: local
+      GLOBAL_S3_BUCKET: hhci-local
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+      UPLOAD_FILE_SIZE_LIMIT: "52428800"
+      UPLOAD_FILE_SIZE_LIMIT_STANDARD: "52428800"
+    volumes:
+      - storage_data:/var/lib/storage
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:5000/status"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  kong:
+    image: public.ecr.aws/supabase/kong:2.8.1
+    depends_on:
+      storage: {condition: service_healthy}
+    ports: ["127.0.0.1:${HHCI_STORAGE_PORT:?}:8000"]
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /home/kong/kong.yml
+      KONG_DNS_ORDER: LAST,A,CNAME
+      KONG_PLUGINS: cors
+    volumes:
+      - ./kong.yml:/home/kong/kong.yml:ro
+
+volumes:
+  db_data:
+  storage_data:

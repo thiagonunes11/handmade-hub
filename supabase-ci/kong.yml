@@ -1,0 +1,11 @@
+# Gateway do Storage, igual ao hhqa: só /storage/v1/ e CORS. A autorização é do próprio Storage (JWT).
+_format_version: "2.1"
+services:
+  - name: storage-v1
+    url: http://storage:5000/
+    routes:
+      - name: storage-v1-all
+        strip_path: true
+        paths: [/storage/v1/]
+    plugins:
+      - name: cors
